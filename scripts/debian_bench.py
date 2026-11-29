@@ -8,6 +8,10 @@ directories are removed afterwards):
     python3 debian_bench.py            # full run, a few minutes
     python3 debian_bench.py --quick    # fewer repeats, numpy/scipy/matplotlib only
     python3 debian_bench.py --skip-size
+    python3 debian_bench.py --exp-only    # only the targeted experiments (~2-4 minutes)
+    python3 debian_bench.py --quiet --out /root/bench.txt   # no terminal output while measuring
+    python3 debian_bench.py --output-cost # how fast the terminal takes output
+    python3 debian_bench.py --history     # earlier runs (~/.debian_bench_history.jsonl)
 
 It prints a plain-text report; copy all of it back. Standard library only.
 """
@@ -32,10 +36,19 @@ LIBS = [
     ("optiland", "import optiland"),
 ]
 CORE = ("numpy", "scipy.optimize", "matplotlib.pyplot")
+PIP_TEMP_PREFIXES = ("pip-unpack-", "pip-target-", "pip-build-", "pip-req-build-", "pip-install-",
+                     "pip-ephem-wheel-cache-", "pip-modern-metadata-", "pip-wheel-", "pip-download-")
+
+
+REPORT = []      # every line of the report, in order
+QUIET = False    # True: nothing is printed until the end (no terminal I/O while measuring)
+METRICS = {}     # the few numbers kept in the history file
 
 
 def say(text=""):
-    print(text, flush=True)
+    REPORT.append(text)
+    if not QUIET:
+        print(text, flush=True)
 
 
 def child_env(drop=(), **extra):
@@ -126,6 +139,7 @@ def report_syscalls():
         with open(target, "rb") as handle:
             handle.read(4096)
     opened = (time.perf_counter() - start) / reads * 1e6
+    METRICS["stat_us"] = round(hit, 1)
     say("stat 存在文件   %.1f us/次" % hit)
     say("stat 不存在文件 %.1f us/次" % miss)
     say("open+read 4KB  %.1f us/次" % opened)
@@ -143,6 +157,8 @@ def report_interpreter(repeats):
     ]
     for label, args in cases:
         times, err = repeat(args, env, repeats)
+        if times and "py_start_s" not in METRICS:
+            METRICS["py_start_s"] = round(statistics.median(times), 3)
         say("%-28s %s%s" % (label, summary(times), "  ERR " + err if err else ""))
 
 
@@ -159,6 +175,8 @@ def run_libs(libs, repeats):
             continue
         warm, err = repeat(["-B", "-c", code], env, repeats)
         result[name] = (cold[0], warm)
+        if name == "numpy" and warm:
+            METRICS["numpy_warm_s"] = round(statistics.median(warm), 3)
         say("%-20s cold %.2fs   warm %s" % (name, cold[0], summary(warm)))
     return result
 
@@ -255,11 +273,12 @@ def report_bytecode(baseline, repeats_b, repeats_c):
 
 def report_sizes(deadline_seconds=150):
     section("rootfs 体积构成（表观大小，硬链接只算一次）")
-    roots = ["/usr", "/var", "/etc", "/opt", "/root", "/home", "/srv"]
+    roots = ["/usr", "/var", "/etc", "/opt", "/root", "/home", "/srv", "/tmp"]
     started = time.time()
     by_prefix = {}
     categories = {"pyc": [0, 0], "py 测试目录": [0, 0], "doc/man/info/locale": [0, 0],
-                  "apt 缓存与列表": [0, 0], "头文件 include": [0, 0], ".a 静态库": [0, 0]}
+                  "apt 缓存与列表": [0, 0], "头文件 include": [0, 0], ".a 静态库": [0, 0],
+                  "pip 临时目录残留": [0, 0], "pip 下载缓存": [0, 0]}
     biggest = []
     seen = set()
     files = total = 0
@@ -290,8 +309,7 @@ def report_sizes(deadline_seconds=150):
                     files += 1
                     total += size
                     parts = path.split("/")
-                    for depth in (3, 4):
-                        prefix = "/".join(parts[:depth + 1])
+                    for prefix in {"/".join(parts[:4]), "/".join(parts[:5])}:
                         by_prefix[prefix] = by_prefix.get(prefix, 0) + size
                     low = path.lower()
                     if "/__pycache__/" in path or low.endswith(".pyc"):
@@ -313,6 +331,12 @@ def report_sizes(deadline_seconds=150):
                     if low.endswith(".a"):
                         categories[".a 静态库"][0] += 1
                         categories[".a 静态库"][1] += size
+                    if any(part.startswith(PIP_TEMP_PREFIXES) for part in parts[1:4]):
+                        categories["pip 临时目录残留"][0] += 1
+                        categories["pip 临时目录残留"][1] += size
+                    if "/.cache/pip/" in path:
+                        categories["pip 下载缓存"][0] += 1
+                        categories["pip 下载缓存"][1] += size
                     if len(biggest) < 15:
                         heapq.heappush(biggest, (size, path))
                     else:
@@ -372,28 +396,328 @@ def report_site_packages():
         say("%9s  %6d 个文件  %s" % (mb(total), files, entry))
 
 
+def read_file(path):
+    try:
+        with open(path, "r", errors="replace") as handle:
+            return handle.read()
+    except OSError:
+        return None
+
+
+def health_snapshot():
+    """Separates 'the CPU got slower' (thermal, power saving) from 'syscalls got slower'
+    (proot, file system) and from 'the system is busy' (memory, other processes)."""
+    snap = {}
+    best = None
+    for _ in range(3):
+        start = time.perf_counter()
+        total = 0
+        for i in range(1500000):
+            total += i * i % 7
+        spent = (time.perf_counter() - start) * 1000
+        best = spent if best is None else min(best, spent)
+    snap["cpu_ms"] = round(best)
+    target = os.__file__
+    start = time.perf_counter()
+    for _ in range(5000):
+        os.stat(target)
+    snap["stat_us"] = round((time.perf_counter() - start) / 5000 * 1e6, 1)
+    load = read_file("/proc/loadavg")
+    if load:
+        snap["load"] = " ".join(load.split()[:3])
+    mem = {}
+    for line in (read_file("/proc/meminfo") or "").splitlines():
+        key, _, rest = line.partition(":")
+        fields = rest.split()
+        if fields and fields[0].isdigit():
+            mem[key] = int(fields[0]) // 1024
+    for key in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree", "Dirty"):
+        if key in mem:
+            snap[key] = mem[key]
+    temps = []
+    try:
+        import glob
+        for path in glob.glob("/sys/class/thermal/thermal_zone*/temp"):
+            value = (read_file(path) or "").strip()
+            if value.lstrip("-").isdigit():
+                number = int(value)
+                temps.append(number / 1000.0 if abs(number) > 1000 else float(number))
+        battery = (read_file("/sys/class/power_supply/battery/temp") or "").strip()
+        if battery.lstrip("-").isdigit():
+            snap["battery_c"] = int(battery) / 10.0
+        freqs = []
+        for path in sorted(glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq")):
+            value = (read_file(path) or "").strip()
+            if value.isdigit():
+                freqs.append(int(value) // 1000)
+        if freqs:
+            snap["mhz"] = freqs
+    except OSError:
+        pass
+    if temps:
+        snap["temp_max_c"] = round(max(temps), 1)
+        snap["temp_zones"] = len(temps)
+    others = []
+    try:
+        uptime = float((read_file("/proc/uptime") or "0").split()[0])
+        ticks = os.sysconf("SC_CLK_TCK")
+        for name in os.listdir("/proc"):
+            if not name.isdigit() or int(name) == os.getpid():
+                continue
+            cmd = (read_file("/proc/%s/cmdline" % name) or "").replace("\0", " ").strip()
+            low = cmd.lower()
+            if not cmd or not ("python" in low or "proot" in low or "pip" in low):
+                continue
+            stat = read_file("/proc/%s/stat" % name) or ""
+            age = ""
+            if ")" in stat:
+                fields = stat.rsplit(")", 1)[1].split()
+                if len(fields) > 19 and fields[19].isdigit():
+                    age = "%ds" % max(0, int(uptime - int(fields[19]) / ticks))
+            others.append("%s %s %s" % (name, age, cmd[:90]))
+    except (OSError, ValueError):
+        pass
+    snap["others"] = others
+    return snap
+
+
+def report_health(label, snap):
+    section("体检（%s）" % label)
+    say("CPU 纯计算 150 万次循环  %d ms（越大越慢；开始/结束差很多 = CPU 降频）" % snap["cpu_ms"])
+    say("stat 开销               %.1f us/次（越大越慢 = proot/文件系统变慢）" % snap["stat_us"])
+    if "load" in snap:
+        say("loadavg                 %s" % snap["load"])
+    if "MemAvailable" in snap:
+        say("内存 可用/总计       %d / %d MB，swap 空闲/总计 %d / %d MB，Dirty %d MB" % (
+            snap["MemAvailable"], snap.get("MemTotal", 0), snap.get("SwapFree", 0),
+            snap.get("SwapTotal", 0), snap.get("Dirty", 0)))
+    if "temp_max_c" in snap:
+        say("温度                 thermal 最高 %.1f℃（%d 个区）%s" % (
+            snap["temp_max_c"], snap.get("temp_zones", 0),
+            "，电池 %.1f℃" % snap["battery_c"] if "battery_c" in snap else ""))
+    elif "battery_c" in snap:
+        say("温度                 电池 %.1f℃" % snap["battery_c"])
+    else:
+        say("温度                 读不到（proot 里看不到 /sys 属正常）")
+    if "mhz" in snap:
+        say("CPU 当前频率 MHz     %s" % " ".join(str(m) for m in snap["mhz"]))
+    say("其它 python/proot/pip 进程: %d 个" % len(snap["others"]))
+    for line in snap["others"][:8]:
+        say("    " + line)
+
+
+def report_output_cost(lines=3000, width=100):
+    """Writes straight to stdout, so it measures the terminal (or the redirect target)."""
+    section("终端输出开销")
+    row = ("x" * (width - 1)) + "\n"
+    start = time.perf_counter()
+    for _ in range(lines):
+        sys.stdout.write(row)
+    sys.stdout.flush()
+    elapsed = time.perf_counter() - start
+    kib = lines * width / 1024.0
+    say("")
+    say("输出 %d 行 × %d 字符（%.0f KB）用时 %.2fs，%.0f KB/s" % (
+        lines, width, kib, elapsed, kib / max(elapsed, 1e-9)))
+    say("对照：再运行一次 `python3 debian_bench.py --output-cost > /tmp/o.txt`，看重定向到文件时的数字")
+    METRICS["output_kbps"] = round(kib / max(elapsed, 1e-9))
+
+
+HISTORY = os.path.join(os.path.expanduser("~"), ".debian_bench_history.jsonl")
+
+
+def save_history(record):
+    import json
+    try:
+        with open(HISTORY, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def print_history():
+    import json
+    text = read_file(HISTORY)
+    if not text:
+        print("还没有历史记录: %s" % HISTORY)
+        return
+    print("时间                 模式   总用时  numpy  启动  CPU起→止ms    stat起→止us  可用内存MB起→止  温度起→止  输出KB/s")
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        print("%-19s  %-5s %6s  %5s  %5s  %5s→%-5s  %6s→%-6s  %6s→%-6s  %4s→%-4s  %s" % (
+            row.get("time", "?"), row.get("mode", "?"), row.get("total_s", "-"),
+            row.get("numpy_warm_s", "-"), row.get("py_start_s", "-"),
+            row.get("cpu_ms_start", "-"), row.get("cpu_ms_end", "-"),
+            row.get("stat_us_start", "-"), row.get("stat_us_end", "-"),
+            row.get("mem_avail_start", "-"), row.get("mem_avail_end", "-"),
+            row.get("temp_start", "-"), row.get("temp_end", "-"),
+            row.get("output_kbps", "-")))
+
+
+def inode_key(path):
+    try:
+        info = os.stat(path)
+        return (info.st_dev, info.st_ino)
+    except OSError:
+        return None
+
+
+def interleaved(variants, repeats):
+    """variants: {label: (args, env)}. Runs them round-robin (rotating the start) so that
+    thermal/cache drift hits every variant equally. -> {label: [seconds]}"""
+    labels = list(variants)
+    results = {label: [] for label in labels}
+    for round_index in range(repeats):
+        order = labels[round_index % len(labels):] + labels[:round_index % len(labels)]
+        for label in order:
+            args, env = variants[label]
+            seconds, code, _ = timed(args, env)
+            if code == 0:
+                results[label].append(seconds)
+    return results
+
+
+def importlib_cache(path):
+    import importlib.util
+    return importlib.util.cache_from_source(path)
+
+
+def report_experiments(quick):
+    section("定向实验（交错执行，抵消温度/缓存漂移）")
+    drop = ("PYTHONPYCACHEPREFIX", "PYTHONDONTWRITEBYTECODE")
+
+    stdlib_dir = os.path.dirname(os.__file__)
+    tag = sys.implementation.cache_tag
+    cache_dir = os.path.join(stdlib_dir, "__pycache__")
+    pycs = [n for n in os.listdir(cache_dir) if n.endswith(".%s.pyc" % tag)] if os.path.isdir(cache_dir) else []
+    say("E3 标准库 %s: __pycache__ 里有 %d 个 %s pyc，os 的 pyc %s" % (
+        stdlib_dir, len(pycs), tag,
+        "存在" if os.path.exists(importlib_cache(os.__file__)) else "不存在"))
+
+    rounds = 3 if quick else 5
+    for name in ("numpy", "scipy.optimize") if not quick else ("numpy",):
+        code = dict(LIBS)[name]
+        prefix = tempfile.mkdtemp(prefix="pyce_")
+        try:
+            warm_env = child_env(drop=("PYTHONDONTWRITEBYTECODE",), PYTHONPYCACHEPREFIX=prefix)
+            timed(["-c", code], warm_env)  # populate the cache once
+            variants = {
+                "A  -B，包自带 pyc": (["-B", "-c", code], child_env(drop=drop)),
+                "C  无 -B + 固定 pyc 目录(已预热)": (["-c", code], warm_env),
+            }
+            result = interleaved(variants, rounds if name == "numpy" else max(2, rounds - 2))
+        finally:
+            shutil.rmtree(prefix, ignore_errors=True)
+        say("E1 %s（%d 轮交错）" % (name, len(next(iter(result.values()))) if result else 0))
+        for label, times in result.items():
+            say("    %-34s %s   全部: %s" % (label, summary(times), " ".join("%.2f" % t for t in times)))
+
+    pythonpath = os.environ.get("PYTHONPATH", "")
+    if not pythonpath:
+        say("E2 PYTHONPATH 未设置，跳过 sys.path 实验")
+        return
+    entries = [e for e in pythonpath.split(":") if e]
+    deduped, seen_keys = [], set()
+    for entry in entries:
+        key = inode_key(entry)
+        if key is not None and key in seen_keys:
+            continue
+        seen_keys.add(key)
+        deduped.append(entry)
+    no_dist = [e for e in deduped if "dist-packages" not in e]
+    stdlib_code = "import os, json, re, asyncio, subprocess, typing, inspect, ast, decimal, argparse"
+    for label_code, code in (("numpy", dict(LIBS)["numpy"]), ("常用标准库", stdlib_code)):
+        variants = {
+            "当前 PYTHONPATH(%d 项)" % len(entries):
+                (["-B", "-c", code], child_env(drop=drop, PYTHONPATH=":".join(entries))),
+            "按 inode 去重(%d 项)" % len(deduped):
+                (["-B", "-c", code], child_env(drop=drop, PYTHONPATH=":".join(deduped))),
+            "去重且去掉 dist-packages(%d 项)" % len(no_dist):
+                (["-B", "-c", code], child_env(drop=drop, PYTHONPATH=":".join(no_dist))),
+        }
+        result = interleaved(variants, rounds)
+        say("E2 %s: sys.path 条目数的影响（%d 轮交错）" % (label_code, rounds))
+        for label, times in result.items():
+            say("    %-34s %s" % (label, summary(times)))
+    say("E2 PYTHONPATH 当前值: %s" % pythonpath)
+    say("E2 去重后: %s" % ":".join(deduped))
+
+
 def main():
+    global QUIET
     parser = argparse.ArgumentParser()
     parser.add_argument("--quick", action="store_true", help="fewer repeats, core libraries only")
     parser.add_argument("--skip-size", action="store_true", help="skip the rootfs size walk")
+    parser.add_argument("--exp-only", action="store_true",
+                        help="only run the targeted experiments (interleaved A/C and sys.path)")
+    parser.add_argument("--quiet", action="store_true",
+                        help="print nothing while measuring; print the whole report at the end")
+    parser.add_argument("--out", metavar="FILE", help="also write the report to FILE (utf-8)")
+    parser.add_argument("--history", action="store_true", help="show earlier runs and exit")
+    parser.add_argument("--output-cost", action="store_true",
+                        help="only measure how fast the terminal takes output")
     args = parser.parse_args()
+    if args.history:
+        print_history()
+        return
+    QUIET = args.quiet
     started = time.time()
     repeats = 2 if args.quick else 3
     libs = [item for item in LIBS if item[0] in CORE] if args.quick else LIBS
-
-    say("Debian 运行时测量  %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
-    report_environment()
-    report_syscalls()
-    report_interpreter(repeats + 2)
-    baseline = run_libs(libs, repeats)
-    report_importtime([name for name in CORE if name in baseline])
-    report_bytecode(baseline, 1 if args.quick else 2, 2 if args.quick else 3)
-    if not args.skip_size:
-        report_sizes()
-        report_dpkg()
-    report_site_packages()
-    say()
-    say("完成，用时 %.0fs" % (time.time() - started))
+    begin = health_snapshot()
+    end = None
+    try:
+        say("Debian 运行时测量  %s%s" % (time.strftime("%Y-%m-%d %H:%M:%S"),
+                                         "  [quiet: 测量期间不向终端输出]" if QUIET else ""))
+        report_health("开始", begin)
+        if args.output_cost:
+            report_output_cost()
+        elif args.exp_only:
+            report_experiments(args.quick)
+        else:
+            report_environment()
+            report_syscalls()
+            report_interpreter(repeats + 2)
+            baseline = run_libs(libs, repeats)
+            report_importtime([name for name in CORE if name in baseline])
+            report_bytecode(baseline, 1 if args.quick else 2, 2 if args.quick else 3)
+            if not args.skip_size:
+                report_sizes()
+                report_dpkg()
+            report_site_packages()
+            report_experiments(args.quick)
+        end = health_snapshot()
+        report_health("结束", end)
+        section("开始 → 结束")
+        say("CPU 纯计算 %d → %d ms；stat %.1f → %.1f us" % (
+            begin["cpu_ms"], end["cpu_ms"], begin["stat_us"], end["stat_us"]))
+        say("完成，用时 %.0fs" % (time.time() - started))
+    finally:
+        if QUIET:
+            print("\n".join(REPORT), flush=True)
+        if args.out:
+            try:
+                with open(args.out, "w", encoding="utf-8") as handle:
+                    handle.write("\n".join(REPORT) + "\n")
+                print("报告已写入 %s" % args.out, flush=True)
+            except OSError as exc:
+                print("写入 %s 失败: %s" % (args.out, exc), flush=True)
+    record = {
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "mode": ("out-cost" if args.output_cost else "exp" if args.exp_only else
+                 "quick" if args.quick else "full") + ("+q" if QUIET else ""),
+        "total_s": round(time.time() - started),
+        "cpu_ms_start": begin["cpu_ms"], "stat_us_start": begin["stat_us"],
+        "mem_avail_start": begin.get("MemAvailable"), "temp_start": begin.get("temp_max_c"),
+    }
+    if end:
+        record.update(cpu_ms_end=end["cpu_ms"], stat_us_end=end["stat_us"],
+                      mem_avail_end=end.get("MemAvailable"), temp_end=end.get("temp_max_c"))
+    record.update(METRICS)
+    save_history(record)
 
 
 if __name__ == "__main__":
