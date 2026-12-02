@@ -743,14 +743,16 @@ class LinuxLikeRuntimeManager(private val context: Context) {
 
     private fun prepareHooksDir() {
         hooksDir.mkdirs()
-        val hookFile = File(hooksDir, "http_debug_hook.py")
-        try {
-            context.assets.open("python_hooks/http_debug_hook.py").use { input ->
-                hookFile.outputStream().use { output -> input.copyTo(output) }
-            }
-            hookFile.setReadable(true, false)
-            hookFile.setWritable(true, true)
-        } catch (_: Exception) { }
+        WarmRuntimePlan.HOOK_FILES.forEach { name ->
+            val hookFile = File(hooksDir, name)
+            try {
+                context.assets.open("python_hooks/$name").use { input ->
+                    hookFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                hookFile.setReadable(true, false)
+                hookFile.setWritable(true, true)
+            } catch (_: Exception) { }
+        }
     }
 
     private fun repairCriticalExecutablePermissions() {
