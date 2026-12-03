@@ -189,10 +189,13 @@ class Server:
         self.my_uid = peer_uid(pair[0])
         for end in pair:
             end.close()
-        self.wake_r, self.wake_w = socket.socketpair()
-        self.wake_r.setblocking(False)
-        self.wake_w.setblocking(False)
-        signal.set_wakeup_fd(self.wake_w.fileno(), warn_on_full_buffer=False)
+        # A pipe, not a socketpair: set_wakeup_fd() fstat()s the descriptor, and under proot on
+        # the HarmonyOS test device fstat on a socket fails with EBADF (measured with
+        # os.fstat / signal.set_wakeup_fd on a socketpair end; pipes work).
+        self.wake_r, self.wake_w = os.pipe()
+        os.set_blocking(self.wake_r, False)
+        os.set_blocking(self.wake_w, False)
+        signal.set_wakeup_fd(self.wake_w, warn_on_full_buffer=False)
         signal.signal(signal.SIGCHLD, lambda *_: None)
         signal.signal(signal.SIGTERM, lambda *_: setattr(self, "stopping", True))
         signal.signal(signal.SIGINT, lambda *_: setattr(self, "stopping", True))
@@ -264,7 +267,7 @@ class Server:
                     self.accept()
                 elif tag == "wake":
                     try:
-                        while self.wake_r.recv(4096):
+                        while os.read(self.wake_r, 4096):
                             pass
                     except (BlockingIOError, InterruptedError):
                         pass
@@ -428,7 +431,7 @@ class Server:
     def server_fds(self):
         fds = list(self.registered)
         fds.append(self.sel.fileno())
-        fds.append(self.wake_w.fileno())
+        fds.append(self.wake_w)
         return fds
 
     def run_child(self, request, stdin_r, out_w, err_w, parent_ends=()):
