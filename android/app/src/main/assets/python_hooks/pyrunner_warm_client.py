@@ -162,8 +162,12 @@ def simple_command(socket_path, kind):
     except OSError as exc:
         write_all(1, (json.dumps({"running": False, "error": str(exc)}) + "\n").encode())
         return 1
-    payload = reply[0][1].decode() if reply and reply[0][0] == b"A" else "{}"
-    info = json.loads(payload or "{}")
+    if not reply or reply[0][0] != b"A":
+        # connected but the server closed the connection without answering (for example it
+        # rejected this client): that is not a usable server
+        write_all(1, (json.dumps({"running": False, "error": "no reply from the server"}) + "\n").encode())
+        return 1
+    info = json.loads(reply[0][1].decode() or "{}")
     info["running"] = True
     write_all(1, (json.dumps(info) + "\n").encode())
     return 0

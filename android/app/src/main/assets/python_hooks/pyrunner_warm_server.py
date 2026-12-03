@@ -375,8 +375,12 @@ class Server:
             self.send(conn, pack(b"A", self.status_payload()))
             conn.close_after_flush = True
         elif kind == b"Q":
-            self.send(conn, pack(b"A", b"{}"))
-            conn.close_after_flush = True
+            # the loop ends right after this frame and shutdown() closes every connection without
+            # flushing, so the (tiny) answer goes out directly instead of through conn.out
+            try:
+                conn.sock.send(pack(b"A", b"{}"))
+            except OSError:
+                pass
             self.stopping = True
 
     # -- runs -----------------------------------------------------------------------------
