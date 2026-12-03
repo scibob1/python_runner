@@ -8,6 +8,7 @@ but the libraries are already in sys.modules.
 
     python3 pyrunner_warm_server.py serve --socket PATH [--preload numpy,matplotlib.pyplot]
                                           [--idle-exit SECONDS] [--max-runs N] [--watch DIR ...]
+                                          [--peer-uid UID]
 
 Protocol (AF_UNIX stream; frame = 1 byte type + 4 byte big-endian length + payload):
     client -> server   R run request (JSON)   I stdin bytes   E stdin EOF
@@ -131,7 +132,7 @@ class Conn:
 
 
 class Server:
-    def __init__(self, socket_path, preload, idle_exit=0, max_runs=8, watch=None):
+    def __init__(self, socket_path, preload, idle_exit=0, max_runs=8, watch=None, allowed_uid=None):
         self.socket_path = socket_path
         self.status_path = socket_path + ".json"
         self.preload = preload
@@ -150,7 +151,12 @@ class Server:
         self.stopping = False
         self.started = time.time()
         self.last_activity = time.time()
-        self.my_uid = None
+        # Only clients whose SO_PEERCRED uid equals this are served; None = no uid check (the socket
+        # file is 0600 in the app's private directory). The value must come from the caller: under
+        # proot the server cannot work out its own uid, because getuid() and the credentials of
+        # socketpair / same-process connections report the fake root uid 0, while a connection
+        # from another process reports the real app uid (measured on the HarmonyOS test device).
+        self.allowed_uid = allowed_uid
         self.server_pythonpath = [e for e in self.base_env.get("PYTHONPATH", "").split(":") if e]
 
     # -- start-up -------------------------------------------------------------------------
@@ -183,9 +189,8 @@ class Server:
         listener.bind(self.socket_path)
         os.chmod(self.socket_path, 0o600)
         listener.listen(16)
-        self.listener = listener
-        self.my_uid = self.loopback_uid()
         listener.setblocking(False)
+        self.listener = listener
         # A pipe, not a socketpair: set_wakeup_fd() fstat()s the descriptor, and under proot on
         # the HarmonyOS test device fstat on a socket fails with EBADF (measured with
         # os.fstat / signal.set_wakeup_fd on a socketpair end; pipes work).
@@ -198,29 +203,6 @@ class Server:
         signal.signal(signal.SIGINT, lambda *_: setattr(self, "stopping", True))
         self.set_events(self.listener, selectors.EVENT_READ, "listen")
         self.set_events(self.wake_r, selectors.EVENT_READ, "wake")
-
-    def loopback_uid(self):
-        """The uid that SO_PEERCRED reports for a client of this very socket, or None.
-
-        Measured under proot on the HarmonyOS test device: a socketpair end reports uid 0 (the
-        fake root) while a connection through the socket file reports the real app uid
-        (10175), so comparing a real client against a socketpair value rejected every client.
-        Connecting to our own listener goes through the same path a client uses.
-        """
-        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            client.settimeout(2)
-            client.connect(self.socket_path)
-            self.listener.settimeout(2)
-            accepted, _ = self.listener.accept()
-            try:
-                return peer_uid(accepted)
-            finally:
-                accepted.close()
-        except OSError:
-            return None
-        finally:
-            client.close()
 
     def write_status(self):
         data = {
@@ -311,7 +293,7 @@ class Server:
         except (BlockingIOError, InterruptedError):
             return
         uid = peer_uid(sock)
-        if self.my_uid is not None and uid is not None and uid != self.my_uid:
+        if self.allowed_uid is not None and uid != self.allowed_uid:
             sock.close()
             return
         sock.setblocking(False)
@@ -677,7 +659,7 @@ def system_exit_code(exc):
 
 
 def parse_serve(argv):
-    options = {"socket": None, "preload": [], "idle_exit": 0, "max_runs": 8, "watch": []}
+    options = {"socket": None, "preload": [], "idle_exit": 0, "max_runs": 8, "watch": [], "peer_uid": None}
     index = 0
     while index < len(argv):
         name = argv[index]
@@ -692,6 +674,8 @@ def parse_serve(argv):
             options["max_runs"] = int(value)
         elif name == "--watch":
             options["watch"].append(value)
+        elif name == "--peer-uid":
+            options["peer_uid"] = int(value)
         else:
             raise SystemExit("unknown option %s" % name)
         index += 2
@@ -703,10 +687,10 @@ def parse_serve(argv):
 def main(argv):
     if len(argv) < 2 or argv[1] != "serve":
         raise SystemExit("usage: pyrunner_warm_server.py serve --socket PATH [--preload a,b] "
-                         "[--idle-exit S] [--max-runs N] [--watch DIR]")
+                         "[--idle-exit S] [--max-runs N] [--watch DIR] [--peer-uid UID]")
     options = parse_serve(argv[2:])
     Server(options["socket"], options["preload"], options["idle_exit"], options["max_runs"],
-           options["watch"]).serve()
+           options["watch"], options["peer_uid"]).serve()
 
 
 if __name__ == "__main__":
