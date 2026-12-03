@@ -183,12 +183,9 @@ class Server:
         listener.bind(self.socket_path)
         os.chmod(self.socket_path, 0o600)
         listener.listen(16)
-        listener.setblocking(False)
         self.listener = listener
-        pair = socket.socketpair()
-        self.my_uid = peer_uid(pair[0])
-        for end in pair:
-            end.close()
+        self.my_uid = self.loopback_uid()
+        listener.setblocking(False)
         # A pipe, not a socketpair: set_wakeup_fd() fstat()s the descriptor, and under proot on
         # the HarmonyOS test device fstat on a socket fails with EBADF (measured with
         # os.fstat / signal.set_wakeup_fd on a socketpair end; pipes work).
@@ -201,6 +198,29 @@ class Server:
         signal.signal(signal.SIGINT, lambda *_: setattr(self, "stopping", True))
         self.set_events(self.listener, selectors.EVENT_READ, "listen")
         self.set_events(self.wake_r, selectors.EVENT_READ, "wake")
+
+    def loopback_uid(self):
+        """The uid that SO_PEERCRED reports for a client of this very socket, or None.
+
+        Measured under proot on the HarmonyOS test device: a socketpair end reports uid 0 (the
+        fake root) while a connection through the socket file reports the real app uid
+        (10175), so comparing a real client against a socketpair value rejected every client.
+        Connecting to our own listener goes through the same path a client uses.
+        """
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            client.settimeout(2)
+            client.connect(self.socket_path)
+            self.listener.settimeout(2)
+            accepted, _ = self.listener.accept()
+            try:
+                return peer_uid(accepted)
+            finally:
+                accepted.close()
+        except OSError:
+            return None
+        finally:
+            client.close()
 
     def write_status(self):
         data = {

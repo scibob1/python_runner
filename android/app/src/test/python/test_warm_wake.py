@@ -32,5 +32,32 @@ class WakeChannelTest(unittest.TestCase):
             shutil.rmtree(directory, ignore_errors=True)
 
 
+class OwnUidTest(unittest.TestCase):
+    def test_own_uid_comes_from_a_real_connection_not_a_socketpair(self):
+        # Under proot a socketpair end reports the fake root uid 0 while a connection through
+        # the socket file reports the real app uid, so a socketpair-derived value rejects every
+        # real client (measured on the HarmonyOS test device).
+        import socket
+        directory = tempfile.mkdtemp(prefix="w")
+        server = warm.Server(os.path.join(directory, "s"), preload=[], idle_exit=0, max_runs=0, watch=[])
+        original = socket.socketpair
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("socketpair must not be used to find the own uid")
+
+        socket.socketpair = forbidden
+        try:
+            server.open_listener()
+            self.assertEqual(server.my_uid, os.getuid())
+            self.assertTrue(server.listener.getblocking() is False)
+        finally:
+            socket.socketpair = original
+            signal.set_wakeup_fd(-1)
+            for fd in (server.wake_r, server.wake_w):
+                os.close(fd)
+            server.listener.close()
+            shutil.rmtree(directory, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()
