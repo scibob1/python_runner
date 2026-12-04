@@ -29,6 +29,12 @@ class LinuxLikeRuntimeManager(private val context: Context) {
 
         /** SharedPreferences key (Flutter `shared_preferences` stores bool values under "flutter."). */
         const val prootCompatModePrefKey = "flutter.debian_proot_compat_mode"
+
+        /** Warm Python runtime (see WarmRuntimePlan). Off by default; the marker file filesDir/w/enabled also turns it on. */
+        const val warmEnabledPrefKey = "flutter.debian_warm_enabled"
+        const val warmPreloadPrefKey = "flutter.debian_warm_preload"
+        private const val warmIdleExitSeconds = 600
+        private const val warmMaxRuns = 8
     }
 
     private val runtimeDir: File = File(context.filesDir, "linux_like")
@@ -65,6 +71,85 @@ class LinuxLikeRuntimeManager(private val context: Context) {
         } catch (_: Exception) {
             true
         }
+
+    private val warmDir: File = File(context.filesDir, "w")
+
+    val warmEnabled: Boolean
+        get() = try {
+            context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                .getBoolean(warmEnabledPrefKey, false) || File(warmDir, "enabled").isFile
+        } catch (_: Exception) {
+            false
+        }
+
+    private val warmPreload: List<String>
+        get() = WarmRuntimePlan.parsePreload(
+            try {
+                context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                    .getString(warmPreloadPrefKey, null) ?: WarmRuntimePlan.DEFAULT_PRELOAD
+            } catch (_: Exception) {
+                WarmRuntimePlan.DEFAULT_PRELOAD
+            }
+        )
+
+    private var warmRuntimeInstance: WarmRuntimeManager? = null
+    private var warmRuntimePython: String? = null
+
+    /** The warm server manager; recreated when the guest python changes (runtime reinstalled). */
+    @Synchronized
+    private fun warmRuntime(): WarmRuntimeManager {
+        val python = pythonGuestPath
+        val existing = warmRuntimeInstance
+        if (existing != null && warmRuntimePython == python) return existing
+        existing?.stop()
+        return WarmRuntimeManager(
+            directory = warmDir,
+            serverGuestPath = File(hooksDir, WarmRuntimePlan.SERVER_FILE).absolutePath,
+            guestPython = python,
+            peerUid = android.os.Process.myUid(),
+            buildCommand = { args -> buildGuestExecCommand(args) },
+            applyEnvironment = { env -> applyHostEnvironment(env, null) },
+            log = { android.util.Log.i("LinuxLike", it) }
+        ).also {
+            warmRuntimeInstance = it
+            warmRuntimePython = python
+        }
+    }
+
+    /**
+     * The command that runs the launcher through the warm client, or null for a normal cold
+     * start: warm runtime disabled, server not ready yet (it is started here, in the background,
+     * so the next run can use it) or anything going wrong. Never throws.
+     */
+    private fun warmClientCommand(
+        scriptPath: String,
+        executionFilePath: String?,
+        workingDir: String,
+        environment: Map<String, String>?
+    ): List<String>? {
+        if (!warmEnabled) return null
+        return try {
+            val runtime = warmRuntime()
+            runtime.start(WarmRuntimePlan.Config(warmPreload, warmIdleExitSeconds, warmMaxRuns))
+            if (!WarmRuntimePlan.useWarm(true, runtime.isReady())) return null
+            val request = WarmRuntimePlan.requestJson(
+                pythonLauncherCode(scriptPath, executionFilePath),
+                workingDir,
+                guestEnvironment(environment),
+                pythonGuestPath,
+                listOf("-B")
+            )
+            WarmRuntimePlan.clientRunCommand(
+                pythonGuestPath,
+                File(hooksDir, WarmRuntimePlan.CLIENT_FILE).absolutePath,
+                runtime.socketPath,
+                request
+            )
+        } catch (e: Exception) {
+            android.util.Log.w("LinuxLike", "warm runtime unavailable: ${e.javaClass.simpleName}: ${e.message}")
+            null
+        }
+    }
 
     val userSitePackageGuestPaths: List<String>
         get() = listOf(
@@ -238,6 +323,8 @@ class LinuxLikeRuntimeManager(private val context: Context) {
             "nativeLinuxLikeLoaderGuestPath" to nativeLinuxLikeLoaderGuestPath,
             "prootSource" to if (prootPath == nativeProotPath) "apk_native" else "runtime_package",
             "prootCompatMode" to prootCompatMode.toString(),
+            "warmEnabled" to warmEnabled.toString(),
+            "warmRuntime" to if (warmEnabled) warmRuntime().describe() else "warm runtime: disabled",
             "pythonPath" to pythonPath,
             "pipPath" to pipPath,
             "archivePath" to archiveFile.absolutePath,
@@ -325,12 +412,18 @@ class LinuxLikeRuntimeManager(private val context: Context) {
         environment: Map<String, String>? = null,
         executionFilePath: String? = null
     ): List<String> {
+        val resolvedWorkingDir = resolveScriptWorkingDir(workingDir)
         return buildBaseCommand(
-            resolveScriptWorkingDir(workingDir),
+            resolvedWorkingDir,
             ensureWorkingDirExists = true,
             environment = environment
         ).apply {
-            addPythonLauncherWithHook(scriptPath, executionFilePath)
+            val warm = warmClientCommand(scriptPath, executionFilePath, resolvedWorkingDir, environment)
+            if (warm != null) {
+                addAll(warm)
+            } else {
+                addPythonLauncherWithHook(scriptPath, executionFilePath)
+            }
         }
     }
 
@@ -437,6 +530,11 @@ class LinuxLikeRuntimeManager(private val context: Context) {
         add(pythonGuestPath)
         add("-B")
         add("-c")
+        add(pythonLauncherCode(scriptPath, executionFilePath))
+    }
+
+    /** The Python source run by `python3 -B -c` (cold) or by the warm server (same text). */
+    private fun pythonLauncherCode(scriptPath: String, executionFilePath: String? = null): String {
         val hooksDirLiteral = toPythonStringLiteral(hooksDir.absolutePath)
         val scriptPathLiteral = toPythonStringLiteral(scriptPath)
         val executionFilePathLiteral =
@@ -500,7 +598,7 @@ class LinuxLikeRuntimeManager(private val context: Context) {
             appendLine("}")
             appendLine("exec(_code, _globals)")
         }
-        add(code)
+        return code
     }
 
     private fun toPythonStringLiteral(value: String): String {

@@ -32,6 +32,7 @@ internal class WarmRuntimeManager(
     private val lock = Any()
     private var process: Process? = null
     private var config: WarmRuntimePlan.Config? = null
+    private var startedAt = 0L
 
     val socketPath: String get() = socketFile.absolutePath
 
@@ -39,6 +40,11 @@ internal class WarmRuntimeManager(
     fun start(wanted: WarmRuntimePlan.Config): Boolean = synchronized(lock) {
         val running = process
         if (running != null && running.isAlive && config == wanted) return true
+        if (running != null && config == wanted && System.currentTimeMillis() - startedAt < RESTART_COOLDOWN_MS) {
+            // it died right after we started it (nothing else stops it that early): do not spawn
+            // a new proot on every run, the caller keeps starting cold meanwhile
+            return false
+        }
         stopLocked()
         if (!WarmRuntimePlan.socketPathFits(socketPath)) {
             log("warm server not started: socket path too long ($socketPath)")
@@ -55,6 +61,7 @@ internal class WarmRuntimeManager(
             builder.redirectOutput(ProcessBuilder.Redirect.appendTo(logFile))
             process = builder.start()
             config = wanted
+            startedAt = System.currentTimeMillis()
             log("warm server started: preload=${wanted.preload}")
             true
         } catch (e: Exception) {
@@ -118,5 +125,6 @@ internal class WarmRuntimeManager(
     private companion object {
         const val MAX_LOG_BYTES = 256L * 1024
         const val STOP_GRACE_SECONDS = 2L
+        const val RESTART_COOLDOWN_MS = 60_000L
     }
 }
