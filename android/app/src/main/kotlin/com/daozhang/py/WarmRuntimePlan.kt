@@ -73,6 +73,46 @@ internal object WarmRuntimePlan {
         return listOf(python, "-B", "-S", clientPath, "run", "--socket", socketPath, "--request-b64", encoded)
     }
 
+    /** Libraries the server imports by default; matches the preference default flutter.debian_warm_preload. */
+    const val DEFAULT_PRELOAD = "numpy,matplotlib.pyplot"
+
+    private val MODULE_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*")
+
+    /** "numpy, matplotlib.pyplot,numpy" -> [numpy, matplotlib.pyplot]; anything that is not a module name is dropped. */
+    fun parsePreload(text: String?): List<String> =
+        (text ?: "").split(',', ' ', '\n').map { it.trim() }
+            .filter { it.isNotEmpty() && MODULE_NAME.matches(it) }.distinct()
+
+    /** What a running warm server was started with; two equal configs need no restart. */
+    data class Config(val preload: List<String>, val idleExitSeconds: Int, val maxRuns: Int)
+
+    /** Arguments (starting with the guest python) that start the warm server. */
+    fun serverArgs(
+        guestPython: String,
+        serverPath: String,
+        socketPath: String,
+        config: Config,
+        peerUid: Int?
+    ): List<String> = buildList {
+        add(guestPython); add("-B"); add("-S"); add(serverPath); add("serve")
+        add("--socket"); add(socketPath)
+        if (config.preload.isNotEmpty()) { add("--preload"); add(config.preload.joinToString(",")) }
+        add("--idle-exit"); add(config.idleExitSeconds.toString())
+        add("--max-runs"); add(config.maxRuns.toString())
+        if (peerUid != null) { add("--peer-uid"); add(peerUid.toString()) }
+    }
+
+    /** The fields of `<socket>.json` (written by the server once it is listening) that the app uses. */
+    data class ServerStatus(val ready: Boolean, val pid: Int?)
+
+    private val READY = Regex("\"ready\"\\s*:\\s*true")
+    private val PID = Regex("\"pid\"\\s*:\\s*(\\d+)")
+
+    fun parseStatus(text: String): ServerStatus? {
+        if (!text.trimStart().startsWith("{")) return null
+        return ServerStatus(READY.containsMatchIn(text), PID.find(text)?.groupValues?.get(1)?.toIntOrNull())
+    }
+
     internal fun jsonString(value: String): String = buildString(value.length + 2) {
         append('"')
         value.forEach { ch ->
