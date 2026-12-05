@@ -25,9 +25,19 @@ class WarmRuntimeManagerTest {
         false
     }
 
+    /**
+     * A unix socket path is limited to 107 bytes and Gradle points java.io.tmpdir at
+     * <module>/build/tmp/<task>, which is already about 85 characters on a CI runner, so the
+     * socket directory is created directly under /tmp.
+     */
+    private fun shortTempDir(): File {
+        assumeTrue(File("/tmp").isDirectory)
+        return Files.createTempDirectory(File("/tmp").toPath(), "w").toFile()
+    }
+
     private fun withManager(block: (WarmRuntimeManager, File) -> Unit) {
         assumeTrue(server != null && hasPython3())
-        val directory = Files.createTempDirectory("warm").toFile()
+        val directory = shortTempDir()
         val manager = WarmRuntimeManager(
             directory = directory,
             serverGuestPath = server!!.absolutePath,
@@ -96,14 +106,14 @@ class WarmRuntimeManagerTest {
         assertTrue(manager.start(config))
         assertTrue(waitUntil(15000) { manager.isReady() })
         val pid = WarmRuntimePlan.parseStatus(manager.statusFile.readText())!!.pid!!
-        ProcessHandle.of(pid.toLong()).get().destroyForcibly()
+        assertEquals(0, ProcessBuilder("kill", "-9", pid.toString()).start().waitFor())
         assertTrue(waitUntil(5000) { !manager.isReady() })
         assertFalse(manager.isRunning())
     }
 
     @Test
     fun aCommandThatCannotStartReportsFailure() {
-        val directory = Files.createTempDirectory("warm").toFile()
+        val directory = shortTempDir()
         try {
             val manager = WarmRuntimeManager(directory, "srv", "python3", null,
                 buildCommand = { listOf("/no/such/program") }, applyEnvironment = { })

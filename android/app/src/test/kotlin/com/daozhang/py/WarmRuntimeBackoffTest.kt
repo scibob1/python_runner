@@ -13,8 +13,9 @@ class WarmRuntimeBackoffTest {
 
     @Test
     fun aServerThatDiesRightAfterStartingIsNotRespawnedOnEveryRun() {
-        assumeTrue(File("/bin/sh").exists())
-        val directory = Files.createTempDirectory("warm").toFile()
+        assumeTrue(File("/bin/sh").exists() && File("/tmp").isDirectory)
+        // short path: a unix socket path is limited to 107 bytes (Gradle's java.io.tmpdir is longer)
+        val directory = Files.createTempDirectory(File("/tmp").toPath(), "w").toFile()
         var builds = 0
         val manager = WarmRuntimeManager(directory, "srv", "python3", null,
             buildCommand = { builds++; listOf("/bin/sh", "-c", "exit 3") }, applyEnvironment = { })
