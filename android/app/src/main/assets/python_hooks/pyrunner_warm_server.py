@@ -43,9 +43,11 @@ HIGH_WATER = 4 * 1024 * 1024
 FORWARDED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 # Read once while the interpreter or a library starts: a run whose value differs from the
-# server's cannot use a warm process (it would silently keep the server's value).
+# server's cannot use a warm process (it would silently keep the server's value). TZ is not in
+# the list: the forked child applies it with time.tzset() (the app always passes a TZ, the
+# server may have none, and measured on the device that alone made every run fall back cold).
 SENSITIVE_ENV = frozenset((
-    "LANG", "TZ", "PYTHONIOENCODING", "PYTHONUTF8", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE",
+    "LANG", "PYTHONIOENCODING", "PYTHONUTF8", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE",
     "PYTHONWARNINGS", "PYTHONOPTIMIZE", "PYTHONDEVMODE", "PYTHONMALLOC", "PYTHONFAULTHANDLER",
     "PYTHONHASHSEED", "PYTHONSAFEPATH", "PYTHONPYCACHEPREFIX", "PYTHONHOME", "PYTHONNOUSERSITE",
 ))
@@ -385,7 +387,9 @@ class Server:
 
     # -- runs -----------------------------------------------------------------------------
 
-    def refuse(self, conn, reason):
+    def refuse(self, conn, reason, detail=""):
+        # names only, never values: an environment variable may hold a secret
+        self.log("refused run (%s)%s" % (reason, ": " + detail if detail else ""))
         self.send(conn, pack(b"N", json.dumps({"reason": reason}).encode()))
         conn.close_after_flush = True
 
@@ -406,9 +410,11 @@ class Server:
             self.refuse(conn, "busy")
         elif self.is_stale():
             self.refuse(conn, "stale")
-        elif env_conflicts(self.base_env, env):
-            self.refuse(conn, "env")
         else:
+            conflicts = env_conflicts(self.base_env, env)
+            if conflicts:
+                self.refuse(conn, "env", "differs from the server's: " + ",".join(conflicts))
+                return
             self.fork_run(conn, request)
 
     def fork_run(self, conn, request):
@@ -481,6 +487,8 @@ class Server:
         os.chdir(request["cwd"])
         os.environ.clear()
         os.environ.update(request["env"])
+        if hasattr(time, "tzset"):
+            time.tzset()  # TZ may differ from the server's (or be missing in it)
         run_path = [e for e in request["env"].get("PYTHONPATH", "").split(":") if e]
         base = [p for p in sys.path if p not in self.server_pythonpath]
         head = base[:1] if base and base[0] == "" else []
