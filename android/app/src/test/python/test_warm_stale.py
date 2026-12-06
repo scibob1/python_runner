@@ -1,4 +1,4 @@
-"""A changed site-packages makes the server step aside; matplotlib is warmed up in the parent."""
+"""A changed site-packages makes the server step aside and the next run gets a fresh one."""
 import base64
 import json
 import os
@@ -81,32 +81,6 @@ class StaleServerTest(ServerCase):
         for _ in range(3):
             self.assertEqual(self.run_code(self.PROBE), "warm")
         self.assertIsNone(self.process.poll())
-
-
-@unittest.skipUnless(subprocess.run([sys.executable, "-c", "import matplotlib"], capture_output=True).returncode == 0,
-                     "matplotlib is not installed")
-class MatplotlibWarmUpTest(ServerCase):
-    def preload_entry(self):
-        status = subprocess.run(
-            [sys.executable, "-B", "-S", CLIENT, "status", "--socket", self.path],
-            capture_output=True, text=True, timeout=30, env=self.env)
-        return [p for p in json.loads(status.stdout)["preload"] if p["name"] == "matplotlib.pyplot"][0]
-
-    def test_the_parent_draws_once_and_leaves_no_figure_behind(self):
-        self.start_server("--preload", "matplotlib.pyplot", env_extra={"MPLBACKEND": "Agg"})
-        entry = self.preload_entry()
-        self.assertTrue(entry["ok"])
-        self.assertIn("warmup_seconds", entry)
-        out = self.run_code(
-            "import sys\nimport matplotlib.pyplot as plt\n"
-            "print('warm' if 'matplotlib.pyplot' in sys.modules else 'cold', plt.get_fignums())")
-        self.assertEqual(out, "warm []")  # the warm-up figure was closed again
-
-    def test_a_non_agg_backend_is_not_drawn_in_the_parent(self):
-        self.start_server("--preload", "matplotlib.pyplot", env_extra={"MPLBACKEND": "pdf"})
-        entry = self.preload_entry()
-        self.assertTrue(entry["ok"])
-        self.assertEqual(entry["warmup_seconds"], 0.0)
 
 
 if __name__ == "__main__":

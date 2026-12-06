@@ -173,39 +173,12 @@ class Server:
             start = time.time()
             try:
                 importlib.import_module(name)
-                imported = time.time()
-                self.preloaded.append({"name": name, "seconds": round(imported - start, 2), "ok": True,
-                                       "warmup_seconds": self.warm_up(name)})
+                self.preloaded.append({"name": name, "seconds": round(time.time() - start, 2), "ok": True})
             except BaseException as exc:  # a broken optional library must not stop the server
                 self.preloaded.append({"name": name, "seconds": round(time.time() - start, 2),
                                        "ok": False, "error": "%s: %s" % (type(exc).__name__, exc)})
                 self.log("preload %s failed: %s: %s" % (name, type(exc).__name__, exc))
         self.fingerprint = site_fingerprint(self.watch)
-
-    def warm_up(self, name):
-        """Do once in the parent what the first use of a library costs in every forked child.
-
-        matplotlib: the first figure draw after a fork still took about 1.1 s on the device
-        (font and renderer set-up), so the parent draws one and closes it. Only for the Agg
-        backend: a GUI backend would open a window or need a display, and the run's MPL* variables
-        must equal the server's anyway. Returns the seconds spent (0.0 when nothing was done).
-        """
-        if name != "matplotlib.pyplot":
-            return 0.0
-        start = time.time()
-        try:
-            import matplotlib.pyplot as plt
-            if str(plt.get_backend()).lower() != "agg":
-                return 0.0
-            figure = plt.figure()
-            axes = figure.add_subplot()
-            axes.plot([0, 1], [0, 1])
-            axes.set_title("warm-up")
-            figure.canvas.draw()
-            plt.close(figure)
-        except BaseException as exc:  # a failing warm-up only costs the speed-up
-            self.log("matplotlib warm-up failed: %s: %s" % (type(exc).__name__, exc))
-        return round(time.time() - start, 2)
 
     def open_listener(self):
         directory = os.path.dirname(self.socket_path)
