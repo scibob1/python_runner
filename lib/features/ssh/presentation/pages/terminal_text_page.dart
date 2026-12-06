@@ -1,14 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../application/terminal/terminal_copy_support.dart';
 import '../ssh_text.dart';
 
 /// Shows the terminal text in a normal scrollable view so the system text
 /// selection handles and toolbar can be used to pick exactly what to copy.
 class TerminalTextPage extends StatefulWidget {
-  const TerminalTextPage({super.key, required this.text});
+  const TerminalTextPage({
+    super.key,
+    required this.text,
+    this.fullText,
+    this.omittedLines = 0,
+  });
 
+  /// The text shown on this page (may be only the end of the terminal).
   final String text;
+
+  /// Everything the terminal holds; "copy all" copies this. Defaults to [text].
+  final String? fullText;
+
+  /// Lines of [fullText] that are not shown on this page.
+  final int omittedLines;
 
   @override
   State<TerminalTextPage> createState() => _TerminalTextPageState();
@@ -47,6 +60,25 @@ class _TerminalTextPageState extends State<TerminalTextPage> {
     );
   }
 
+  Future<void> _copyAll() async {
+    final t = SshText.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final clip = tailClip(
+      widget.fullText ?? widget.text,
+      maxChars: kClipboardMaxChars,
+    );
+    await Clipboard.setData(ClipboardData(text: clip.text));
+    final message = clip.truncated
+        ? t(
+            '已复制最后部分（太长，省略前 ${clip.omittedLines} 行）',
+            'Copied the end (too long, first ${clip.omittedLines} lines left out)',
+          )
+        : t('已复制', 'Copied');
+    messenger.showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
+  }
+
   String _lastLines(int count) {
     final lines = widget.text.split('\n');
     if (lines.length <= count) return widget.text;
@@ -68,7 +100,7 @@ class _TerminalTextPageState extends State<TerminalTextPage> {
           PopupMenuButton<String>(
             onSelected: (value) {
               if (value == 'all') {
-                _copy(widget.text);
+                _copyAll();
               } else if (value == 'last50') {
                 _copy(_lastLines(50));
               }
@@ -98,6 +130,20 @@ class _TerminalTextPageState extends State<TerminalTextPage> {
               ),
             ),
           ),
+          if (widget.omittedLines > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Text(
+                t(
+                  '此页只显示最后 $kTextViewMaxLines 行（省略前 ${widget.omittedLines} 行）；菜单里的“复制全部”会复制完整内容。',
+                  'Showing only the last $kTextViewMaxLines lines (first ${widget.omittedLines} omitted); "Copy all" in the menu copies everything.',
+                ),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ),
           Expanded(
             child: Scrollbar(
               controller: _scroll,
