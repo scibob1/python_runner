@@ -128,6 +128,16 @@ class _TerminalPaneState extends State<TerminalPane> {
     widget.terminal.paste(text);
   }
 
+  void _selectAll() {
+    final buffer = widget.terminal.buffer;
+    if (buffer.height <= 0) return;
+    final range = selectAllRange(buffer);
+    _controller.setSelection(
+      buffer.createAnchorFromOffset(range.$1),
+      buffer.createAnchorFromOffset(range.$2),
+    );
+  }
+
   void _openTextView() {
     final full = fullBufferText(widget.terminal.buffer);
     final clip = tailClip(full, maxLines: kTextViewMaxLines);
@@ -356,9 +366,11 @@ class _TerminalPaneState extends State<TerminalPane> {
                   right: 8,
                   child: _SelectionBar(
                     copyLabel: t('复制', 'Copy'),
+                    selectAllLabel: t('全选', 'All'),
                     pasteLabel: t('粘贴', 'Paste'),
                     cancelLabel: t('取消', 'Cancel'),
                     onCopy: _copySelection,
+                    onSelectAll: _selectAll,
                     onPaste: _paste,
                     onCancel: _controller.clearSelection,
                   ),
@@ -375,17 +387,21 @@ class _TerminalPaneState extends State<TerminalPane> {
 class _SelectionBar extends StatelessWidget {
   const _SelectionBar({
     required this.copyLabel,
+    required this.selectAllLabel,
     required this.pasteLabel,
     required this.cancelLabel,
     required this.onCopy,
+    required this.onSelectAll,
     required this.onPaste,
     required this.onCancel,
   });
 
   final String copyLabel;
+  final String selectAllLabel;
   final String pasteLabel;
   final String cancelLabel;
   final VoidCallback onCopy;
+  final VoidCallback onSelectAll;
   final VoidCallback onPaste;
   final VoidCallback onCancel;
 
@@ -400,6 +416,7 @@ class _SelectionBar extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           _barButton(Icons.copy, copyLabel, onCopy),
+          _barButton(Icons.select_all, selectAllLabel, onSelectAll),
           _barButton(Icons.content_paste, pasteLabel, onPaste),
           _barButton(Icons.close, cancelLabel, onCancel),
         ],
