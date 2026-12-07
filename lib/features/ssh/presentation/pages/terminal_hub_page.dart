@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:python_runner/features/scripts/application/script_workspace_controller.dart';
 import 'package:python_runner/services/native_bridge.dart';
@@ -12,6 +13,7 @@ import '../../application/ssh_profile_store.dart';
 import '../../application/terminal/debian_shell_session.dart';
 import '../../application/terminal/local_shell_session.dart';
 import '../../application/terminal/session_manager.dart';
+import '../../application/terminal/terminal_copy_support.dart';
 import '../../application/terminal/terminal_session.dart';
 import '../../domain/ssh_profile.dart';
 import '../debian_runtime_settings.dart';
@@ -360,6 +362,29 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
     }
   }
 
+  Future<void> _copyAllText(TerminalSession session) async {
+    final t = SshText.of(context);
+    final text = fullBufferText(session.terminal.buffer);
+    if (text.isEmpty) {
+      _toast(t('没有可复制的内容', 'Nothing to copy'));
+      return;
+    }
+    final clip = tailClip(text, maxChars: kClipboardMaxChars);
+    await Clipboard.setData(ClipboardData(text: clip.text));
+    if (!mounted) return;
+    _toast(
+      clip.truncated
+          ? t(
+              '已复制最后部分（太长，省略前 ${clip.omittedLines} 行）',
+              'Copied the end (too long, first ${clip.omittedLines} lines left out)',
+            )
+          : t(
+              '已复制全部（${clip.totalLines} 行）',
+              'Copied all (${clip.totalLines} lines)',
+            ),
+    );
+  }
+
   PopupMenuItem<String> _item(SshText t, String value, String zh, String en) {
     return PopupMenuItem<String>(value: value, child: Text(t(zh, en)));
   }
@@ -392,6 +417,7 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
     if (session != null) {
       entries
         ..add(const PopupMenuDivider())
+        ..add(_item(t, 'copyAll', '复制全部', 'Copy all'))
         ..add(_item(t, 'clear', '清屏', 'Clear screen'))
         ..add(_item(t, 'export', '导出本会话日志', 'Export this session log'));
     }
@@ -437,6 +463,8 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
         if (session != null) unawaited(session.restart());
       case 'closeTab':
         if (session != null) await _closeSession(session);
+      case 'copyAll':
+        if (session != null) await _copyAllText(session);
       case 'clear':
         session?.terminal.write('\x1b[3J\x1b[2J\x1b[H');
       case 'export':
