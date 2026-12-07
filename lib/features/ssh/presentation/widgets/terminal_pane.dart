@@ -10,6 +10,7 @@ import 'package:xterm2/xterm.dart'
         TerminalView,
         TerminalViewState;
 
+import '../../application/terminal/terminal_copy_support.dart';
 import '../pages/terminal_text_page.dart';
 import '../ssh_text.dart';
 
@@ -128,15 +129,16 @@ class _TerminalPaneState extends State<TerminalPane> {
   }
 
   void _openTextView() {
-    var text = widget.terminal.buffer.getText();
-    final lines = text.split('\n');
-    if (lines.length > 3000) {
-      text = lines.sublist(lines.length - 3000).join('\n');
-    }
+    final full = fullBufferText(widget.terminal.buffer);
+    final clip = tailClip(full, maxLines: kTextViewMaxLines);
     Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (_) => TerminalTextPage(text: text.trimRight()),
+        builder: (_) => TerminalTextPage(
+          text: clip.text,
+          fullText: full,
+          omittedLines: clip.omittedLines,
+        ),
       ),
     );
   }
