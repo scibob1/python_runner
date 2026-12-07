@@ -4,6 +4,7 @@ import '../../domain/ssh_profile.dart';
 import 'debian_shell_session.dart';
 import 'local_shell_session.dart';
 import 'ssh_session.dart';
+import 'terminal_lifecycle_log.dart';
 import 'terminal_session.dart';
 
 /// All open terminal sessions. They keep running while no terminal page is
@@ -40,6 +41,7 @@ class TerminalSessionManager extends ChangeNotifier {
   }
 
   T _add<T extends TerminalSession>(T session) {
+    TerminalLifecycleLog.ensureInstalled(() => sessions);
     session.addListener(notifyListeners);
     _sessions.add(session);
     notifyListeners();
