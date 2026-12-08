@@ -12,6 +12,7 @@ import '../../application/ssh_connection.dart' show HostKeyPrompt;
 import '../../application/ssh_profile_store.dart';
 import '../../application/terminal/debian_shell_session.dart';
 import '../../application/terminal/local_shell_session.dart';
+import '../../application/terminal/pty_shell_session.dart';
 import '../../application/terminal/session_manager.dart';
 import '../../application/terminal/terminal_copy_support.dart';
 import '../../application/terminal/terminal_session.dart';
@@ -227,6 +228,16 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
     }
   }
 
+  void _newPty({required bool debian}) {
+    try {
+      final session =
+          debian ? _manager.createPtyDebian() : _manager.createPtyLocal();
+      setState(() => _activeId = session.id);
+    } on StateError catch (e) {
+      _toast(e.message);
+    }
+  }
+
   void _newSsh(SshProfile profile) {
     try {
       final session = _manager.createSsh(profile);
@@ -273,6 +284,28 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
               onTap: () {
                 Navigator.pop(ctx);
                 _newDebian();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.keyboard_command_key),
+              title: Text(t('Debian 终端（PTY，试验）', 'Debian terminal (PTY, trial)')),
+              subtitle: Text(
+                t(
+                  '真正的伪终端：shell 自己处理删除、光标、历史',
+                  'A real pseudo terminal: the shell edits the line itself',
+                ),
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                _newPty(debian: true);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.keyboard_command_key),
+              title: Text(t('本机 Shell（PTY，试验）', 'Local shell (PTY, trial)')),
+              onTap: () {
+                Navigator.pop(ctx);
+                _newPty(debian: false);
               },
             ),
             for (final profile in profiles)
@@ -407,6 +440,12 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
       entries
         ..add(_item(t, 'interrupt', '中断 (SIGINT)', 'Interrupt (SIGINT)'))
         ..add(_item(t, 'forceStop', '强制结束', 'Force stop'))
+        ..add(_item(t, 'closeTab', '关闭此终端', 'Close this terminal'));
+    } else if (session is PtyShellSession) {
+      entries
+        ..add(_item(t, 'interrupt', '中断 (SIGINT)', 'Interrupt (SIGINT)'))
+        ..add(_item(t, 'forceStop', '强制结束', 'Force stop'))
+        ..add(_item(t, 'reconnect', '重新启动', 'Restart'))
         ..add(_item(t, 'closeTab', '关闭此终端', 'Close this terminal'));
     } else if (session != null) {
       entries

@@ -1,8 +1,11 @@
 import 'package:flutter/foundation.dart';
 
 import '../../domain/ssh_profile.dart';
+import 'debian_shell_bridge.dart';
 import 'debian_shell_session.dart';
 import 'local_shell_session.dart';
+import 'pty_launchers.dart';
+import 'pty_shell_session.dart';
 import 'ssh_session.dart';
 import 'terminal_lifecycle_log.dart';
 import 'terminal_session.dart';
@@ -58,6 +61,36 @@ class TerminalSessionManager extends ChangeNotifier {
     _makeRoom();
     final n = ++_counter;
     return _add(DebianShellSession(id: 'debian-$n', title: 'Debian $n'));
+  }
+
+  /// Experimental: the Debian guest shell on a real PTY.
+  PtyShellSession createPtyDebian() {
+    _makeRoom();
+    final n = ++_counter;
+    const bridge = DebianShellBridge();
+    return _add(
+      PtyShellSession(
+        id: 'pty-debian-$n',
+        title: 'Debian PTY $n',
+        kind: 'debian-pty',
+        launcher: () => debianPtyLaunch(bridge),
+        release: bridge.release,
+      ),
+    );
+  }
+
+  /// Experimental: Android's own sh on a real PTY.
+  PtyShellSession createPtyLocal() {
+    _makeRoom();
+    final n = ++_counter;
+    return _add(
+      PtyShellSession(
+        id: 'pty-local-$n',
+        title: 'Shell PTY $n',
+        kind: 'local-pty',
+        launcher: localPtyLaunch,
+      ),
+    );
   }
 
   SshSession createSsh(SshProfile profile, {SshRemoteTask? task}) {
