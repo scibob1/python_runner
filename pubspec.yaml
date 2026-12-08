@@ -49,6 +49,8 @@ dependencies:
   # SSH 远程运行与终端
   dartssh2: ^4.1.0
   xterm2: ^5.3.0
+  # 真实 PTY（本机 Shell / Debian 终端的试验会话）
+  flutter_pty2: ^4.0.0
   pinenacl: ^0.6.0
 
 dev_dependencies:
