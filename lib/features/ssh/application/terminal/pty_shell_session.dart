@@ -108,11 +108,29 @@ class PtyShellSession extends TerminalSession {
       setStatus(TerminalSessionStatus.running);
     } catch (e) {
       if (generation != _generation) return;
-      error(tr('启动 shell 失败：$e', 'Could not start the shell: $e'));
-      logger.event('session', 'failed to start: $e');
-      setStatus(TerminalSessionStatus.failed, '$e');
+      final reason = _describeError(e);
+      error(tr('启动 shell 失败：$reason', 'Could not start the shell: $reason'));
+      logger.event(
+        'session',
+        'failed to start: $reason',
+        detail: '${launch.executable} cwd=${launch.workingDirectory ?? '-'}',
+      );
+      setStatus(TerminalSessionStatus.failed, reason);
       unawaited(_releaseTemp(_takeTempDir()));
     }
+  }
+
+  /// The library's own message says little; the native error carries the
+  /// stage that failed and the system error number.
+  static String _describeError(Object e) {
+    if (e is PtyException) {
+      final native = e.nativeError;
+      if (native != null) {
+        return '${e.message} (${native.domain.name} ${native.kind.name} '
+            'code=${native.code}: ${native.message})';
+      }
+    }
+    return '$e';
   }
 
   void _resize(PtySession pty, int width, int height, int pw, int ph) {
