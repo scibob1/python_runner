@@ -57,25 +57,6 @@ void main() {
     ]);
   });
 
-  test('onErase reports position, form used and position afterwards', () {
-    var x = 0;
-    var y = 2;
-    final seen = <String>[];
-    writeWrapAwareEcho(
-      '\b \b',
-      cursorX: () => x,
-      cursorY: () => y,
-      columns: () => 35,
-      write: (chunk) {
-        y -= 1;
-        x = 34;
-      },
-      onErase: (bx, by, cols, up, ax, ay) =>
-          seen.add('$bx,$by,$cols,$up,$ax,$ay'),
-    );
-    expect(seen, ['0,2,35,true,34,1']);
-  });
-
   test('text around erase groups keeps its order', () {
     final chunks = <String>[];
     writeWrapAwareEcho(

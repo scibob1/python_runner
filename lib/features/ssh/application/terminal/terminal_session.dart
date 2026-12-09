@@ -102,21 +102,6 @@ abstract class TerminalSession extends ChangeNotifier {
         record,
       ),
     );
-    // Diagnostics for shells without a pty; an SSH session replaces this
-    // handler with its own when it connects.
-    terminal.onResize = (width, height, pixelWidth, pixelHeight) => _trace(
-          'size ${width}x$height cursor '
-          'x=${terminal.buffer.cursorX} y=${terminal.buffer.cursorY}',
-        );
-  }
-
-  int _traceCount = 0;
-
-  /// Measurement only: the first 200 of these per session go to the log.
-  void _trace(String summary) {
-    if (_traceCount >= 200) return;
-    _traceCount++;
-    logger.event('trace', summary);
   }
 
   final String id;
@@ -175,9 +160,6 @@ abstract class TerminalSession extends ChangeNotifier {
       cursorY: () => terminal.buffer.cursorY,
       columns: () => terminal.viewWidth,
       write: terminal.write,
-      onErase: (x, y, columns, up, afterX, afterY) => _trace(
-        'erase ${up ? 'up' : 'bs'} x=$x y=$y cols=$columns -> x=$afterX y=$afterY',
-      ),
     );
     ring.append(stripAnsi(text));
   }
