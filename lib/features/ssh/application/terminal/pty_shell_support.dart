@@ -1,8 +1,36 @@
+/// Guest environment added to the Debian PTY shell: bash is told to keep a
+/// long command on one screen line and scroll it sideways. Wrapped rows are
+/// what go wrong when the window size changes (rotation, keyboard), because
+/// the terminal re-flows them while the shell redraws them.
+const List<String> ptyGuestEnvironment = <String>[
+  "PROMPT_COMMAND=bind 'set horizontal-scroll-mode on' 2>/dev/null; "
+      'unset PROMPT_COMMAND',
+];
+
+/// Start-up file for Android's own sh (mksh) on a PTY: line editing on, and
+/// Tab completes. Without it the shell has no cursor movement or completion.
+const String mkshInteractiveRc = "set -o emacs\nbind '^I=complete'\n";
+
 /// The guest shell arguments for a shell that has a real terminal: the
 /// pipe-mode launch turns line editing off (`--noediting`) because the app
 /// edited the line itself; with a PTY the shell's own editor must stay on.
-List<String> ptyShellArguments(List<String> arguments) =>
-    arguments.where((argument) => argument != '--noediting').toList();
+///
+/// With [shell] and [guestEnvironment], the `NAME=value` entries are put in
+/// front of the shell program, where `env -i` takes them.
+List<String> ptyShellArguments(
+  List<String> arguments, {
+  String? shell,
+  List<String> guestEnvironment = const <String>[],
+}) {
+  final result = arguments
+      .where((argument) => argument != '--noediting')
+      .toList();
+  if (shell == null || guestEnvironment.isEmpty) return result;
+  final index = result.indexOf(shell);
+  if (index <= 0) return result;
+  result.insertAll(index, guestEnvironment);
+  return result;
+}
 
 /// One-line text for how a PTY shell ended: `code 0`, `signal 9`.
 String ptyExitDescription({int? code, int? signal}) {

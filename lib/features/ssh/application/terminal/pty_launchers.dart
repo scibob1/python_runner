@@ -37,7 +37,11 @@ Future<PtyLaunch> debianPtyLaunch(DebianShellBridge bridge) async {
   final launch = await bridge.prepare();
   return PtyLaunch(
     executable: launch.executable,
-    arguments: ptyShellArguments(launch.arguments),
+    arguments: ptyShellArguments(
+      launch.arguments,
+      shell: launch.shell,
+      guestEnvironment: ptyGuestEnvironment,
+    ),
     environment: PtyEnvironment.replace(launch.environment),
     tempDir: launch.tempDir,
     notice: 'Debian (${launch.shell}) on a PTY',
@@ -47,10 +51,21 @@ Future<PtyLaunch> debianPtyLaunch(DebianShellBridge bridge) async {
 /// Android's own `/system/bin/sh` on a PTY, started where the local shell
 /// starts.
 Future<PtyLaunch> localPtyLaunch() async {
-  var dir = (await getApplicationSupportDirectory()).path;
+  final support = await getApplicationSupportDirectory();
+  var dir = support.path;
   final custom = await LocalShellPrefs.loadStartDir();
   if (custom != null && Directory(custom).existsSync()) dir = custom;
   final shell = File('/system/bin/sh').existsSync() ? '/system/bin/sh' : 'sh';
+  // Kept in the app's private directory, not in the start directory.
+  var rcPath = '';
+  try {
+    final rc = File('${support.path}/pty/mkshrc');
+    await rc.parent.create(recursive: true);
+    await rc.writeAsString(mkshInteractiveRc);
+    rcPath = rc.path;
+  } catch (_) {
+    // Without the file the shell still starts, just without line editing.
+  }
   return PtyLaunch(
     executable: shell,
     arguments: const <String>['-i'],
@@ -59,7 +74,7 @@ Future<PtyLaunch> localPtyLaunch() async {
       overrides: <String, String>{
         'HOME': dir,
         'TERM': 'xterm-256color',
-        'ENV': '',
+        'ENV': rcPath,
         'PS1': r'$PWD $ ',
       },
     ),
