@@ -10,6 +10,7 @@ import '../../application/local_shell_prefs.dart';
 import '../../application/python_launch.dart';
 import '../../application/ssh_connection.dart' show HostKeyPrompt;
 import '../../application/ssh_profile_store.dart';
+import '../../application/terminal_mode_prefs.dart';
 import '../../application/terminal/debian_shell_session.dart';
 import '../../application/terminal/local_shell_session.dart';
 import '../../application/terminal/pty_shell_session.dart';
@@ -21,6 +22,7 @@ import '../debian_runtime_settings.dart';
 import '../python_launcher.dart' as launcher;
 import '../python_run_dialogs.dart';
 import '../ssh_text.dart';
+import '../terminal_mode_dialog.dart';
 import '../widgets/terminal_pane.dart';
 import 'ssh_profiles_page.dart';
 import 'terminal_logs_page.dart';
@@ -210,28 +212,26 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _newLocal() {
+  Future<void> _newLocal() async {
+    final mode = await TerminalModePrefs.load();
+    if (!mounted) return;
     try {
-      final session = _manager.createLocal();
+      final session = mode == TerminalMode.pty
+          ? _manager.createPtyLocal()
+          : _manager.createLocal();
       setState(() => _activeId = session.id);
     } on StateError catch (e) {
       _toast(e.message);
     }
   }
 
-  void _newDebian() {
+  Future<void> _newDebian() async {
+    final mode = await TerminalModePrefs.load();
+    if (!mounted) return;
     try {
-      final session = _manager.createDebian();
-      setState(() => _activeId = session.id);
-    } on StateError catch (e) {
-      _toast(e.message);
-    }
-  }
-
-  void _newPty({required bool debian}) {
-    try {
-      final session =
-          debian ? _manager.createPtyDebian() : _manager.createPtyLocal();
+      final session = mode == TerminalMode.pty
+          ? _manager.createPtyDebian()
+          : _manager.createDebian();
       setState(() => _activeId = session.id);
     } on StateError catch (e) {
       _toast(e.message);
@@ -250,7 +250,11 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
   Future<void> _showNewSessionSheet() async {
     final t = SshText.of(context);
     final profiles = await SshProfileStore.instance.loadProfiles();
+    final mode = await TerminalModePrefs.load();
     if (!mounted) return;
+    final modeName = mode == TerminalMode.pty
+        ? t('PTY 模式', 'PTY mode')
+        : t('传统模式', 'Classic mode');
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -263,13 +267,13 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
               title: Text(t('本机 Shell', 'Local shell')),
               subtitle: Text(
                 t(
-                  'Android 自带 sh，看不到 Debian 里的文件',
-                  "Android's own sh, cannot see Debian files",
+                  'Android 自带 sh，看不到 Debian 里的文件 · $modeName',
+                  "Android's own sh, cannot see Debian files · $modeName",
                 ),
               ),
               onTap: () {
                 Navigator.pop(ctx);
-                _newLocal();
+                unawaited(_newLocal());
               },
             ),
             ListTile(
@@ -277,35 +281,13 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
               title: Text(t('Debian 终端', 'Debian terminal')),
               subtitle: Text(
                 t(
-                  'proot 里的 Debian：python3、pip、/python-runner',
-                  'Debian in proot: python3, pip, /python-runner',
+                  'proot 里的 Debian：python3、pip、/python-runner · $modeName',
+                  'Debian in proot: python3, pip, /python-runner · $modeName',
                 ),
               ),
               onTap: () {
                 Navigator.pop(ctx);
-                _newDebian();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.keyboard_command_key),
-              title: Text(t('Debian 终端（PTY，试验）', 'Debian terminal (PTY, trial)')),
-              subtitle: Text(
-                t(
-                  '真正的伪终端：shell 自己处理删除、光标、历史',
-                  'A real pseudo terminal: the shell edits the line itself',
-                ),
-              ),
-              onTap: () {
-                Navigator.pop(ctx);
-                _newPty(debian: true);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.keyboard_command_key),
-              title: Text(t('本机 Shell（PTY，试验）', 'Local shell (PTY, trial)')),
-              onTap: () {
-                Navigator.pop(ctx);
-                _newPty(debian: false);
+                unawaited(_newDebian());
               },
             ),
             for (final profile in profiles)
@@ -462,6 +444,7 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
     }
     entries
       ..add(const PopupMenuDivider())
+      ..add(_item(t, 'terminalMode', '终端模式…', 'Terminal mode…'))
       ..add(
         _item(
           t,
@@ -508,6 +491,8 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
         session?.terminal.write('\x1b[3J\x1b[2J\x1b[H');
       case 'export':
         if (session != null) await _exportSessionLog(session);
+      case 'terminalMode':
+        await showTerminalModeDialog(context);
       case 'debianSettings':
         await showDebianRuntimeSettingsDialog(context);
       case 'debianDiagnostics':
