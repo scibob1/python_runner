@@ -61,6 +61,9 @@ jobs:
 
       - run: flutter pub get
 
+      - name: Patch flutter_pty2 (open the PTY slave without /dev/pts)
+        run: python3 tool/patch_flutter_pty2.py
+
       - name: Build debug APK
         run: flutter build apk --debug
 
