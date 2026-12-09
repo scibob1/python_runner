@@ -5,6 +5,7 @@ import 'package:python_runner/features/scripts/application/script_workspace_cont
 import '../../application/python_launch.dart';
 import '../../application/ssh_keys.dart';
 import '../../application/ssh_profile_store.dart';
+import '../../application/terminal_mode_prefs.dart';
 import '../../application/terminal/session_manager.dart';
 import '../../application/terminal/ssh_session.dart';
 import '../../domain/ssh_profile.dart';
@@ -13,6 +14,7 @@ import '../python_launcher.dart';
 import '../python_run_dialogs.dart';
 import '../ssh_dialogs.dart';
 import '../ssh_text.dart';
+import '../terminal_mode_dialog.dart';
 import 'ssh_profile_edit_page.dart';
 import 'terminal_hub_page.dart';
 import 'terminal_logs_page.dart';
@@ -63,8 +65,12 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
   }
 
   Future<void> _openLocal() async {
+    final mode = await TerminalModePrefs.load();
+    if (!mounted) return;
     try {
-      final session = _manager.createLocal();
+      final session = mode == TerminalMode.pty
+          ? _manager.createPtyLocal()
+          : _manager.createLocal();
       await openTerminalHub(context, sessionId: session.id);
     } on StateError catch (e) {
       _toast(e.message);
@@ -72,8 +78,12 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
   }
 
   Future<void> _openDebian() async {
+    final mode = await TerminalModePrefs.load();
+    if (!mounted) return;
     try {
-      final session = _manager.createDebian();
+      final session = mode == TerminalMode.pty
+          ? _manager.createPtyDebian()
+          : _manager.createDebian();
       await openTerminalHub(context, sessionId: session.id);
     } on StateError catch (e) {
       _toast(e.message);
@@ -223,6 +233,8 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
             tooltip: t('更多', 'More'),
             onSelected: (value) {
               switch (value) {
+                case 'terminalMode':
+                  showTerminalModeDialog(context);
                 case 'localDir':
                   showLocalShellSettingsDialog(context);
                 case 'debianSettings':
@@ -232,6 +244,10 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
               }
             },
             itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'terminalMode',
+                child: Text(t('终端模式…', 'Terminal mode…')),
+              ),
               PopupMenuItem(
                 value: 'localDir',
                 child: Text(t('本机 Shell 启动目录…', 'Local shell start directory…')),
@@ -277,8 +293,8 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                   title: Text(t('本机 Shell', 'Local shell')),
                   subtitle: Text(
                     t(
-                      '系统自带的 sh，不需要 Linux 包。没有 PTY（伪终端），不支持 vim 等全屏程序。python / python3 / run 是内置命令，用内置 Python 运行',
-                      'The built-in sh, no Linux package needed. No PTY (pseudo terminal), so no vim and other full-screen programs. python / python3 / run are built-in commands that use the embedded Python',
+                      '系统自带的 sh，不需要 Linux 包。传统模式没有 PTY，不支持 vim 等全屏程序；右上角“终端模式…”可切换到 PTY 模式。python / python3 / run 是内置命令，用内置 Python 运行',
+                      'The built-in sh, no Linux package needed. Classic mode has no PTY, so no vim and other full-screen programs; switch to PTY mode under "Terminal mode…" (top right). python / python3 / run are built-in commands that use the embedded Python',
                     ),
                     style: const TextStyle(fontSize: 12),
                   ),
@@ -325,8 +341,8 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                   title: Text(t('Debian 终端', 'Debian terminal')),
                   subtitle: Text(
                     t(
-                      '在 proot 里的 Debian 中打开 bash：可以用 python3、pip，/python-runner 是脚本用的包目录。没有 PTY（伪终端），不支持 vim 等全屏程序',
-                      'bash in the Debian inside proot: python3 and pip work, and /python-runner is the package directory scripts use. No PTY (pseudo terminal), so no vim and other full-screen programs',
+                      '在 proot 里的 Debian 中打开 bash：可以用 python3、pip，/python-runner 是脚本用的包目录。传统模式没有 PTY，不支持 vim 等全屏程序；右上角“终端模式…”可切换到 PTY 模式',
+                      'bash in the Debian inside proot: python3 and pip work, and /python-runner is the package directory scripts use. Classic mode has no PTY, so no vim and other full-screen programs; switch to PTY mode under "Terminal mode…" (top right)',
                     ),
                     style: const TextStyle(fontSize: 12),
                   ),
