@@ -62,6 +62,23 @@ class LinuxLikeShellSpecTest {
     }
 
     @Test
+    fun createsTheGuestTmpDirectoryWhenMissing() {
+        val dir = rootfs("bin/bash")
+        assertFalse(File(dir, "tmp").exists())
+        LinuxLikeShellSpec.ensureGuestTmp(dir)
+        val tmp = File(dir, "tmp")
+        assertTrue(tmp.isDirectory)
+        assertTrue(tmp.canWrite())
+    }
+
+    @Test
+    fun leavesAnExistingGuestTmpAlone() {
+        val dir = rootfs("tmp/keep.txt")
+        LinuxLikeShellSpec.ensureGuestTmp(dir)
+        assertEquals("x", File(dir, "tmp/keep.txt").readText())
+    }
+
+    @Test
     fun workingDirDefaultsToRoot() {
         assertEquals("/root", LinuxLikeShellSpec.resolveWorkingDir(null))
         assertEquals("/root", LinuxLikeShellSpec.resolveWorkingDir("  "))

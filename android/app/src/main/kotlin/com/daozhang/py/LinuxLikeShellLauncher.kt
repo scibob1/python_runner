@@ -29,6 +29,21 @@ internal object LinuxLikeShellSpec {
 
     fun resolveWorkingDir(requested: String?): String =
         requested?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_WORKING_DIR
+
+    /**
+     * The guest's TMPDIR is /tmp, but this rootfs ships without that directory. Without it
+     * apt cannot create the temporary files it passes to apt-key ("Couldn't create temporary
+     * file /tmp/apt.conf.XXXX") and every repository is reported as unsigned. Creates it,
+     * world-writable, when it is missing; anything already there is left alone.
+     */
+    fun ensureGuestTmp(rootfsDir: File) {
+        val tmp = File(rootfsDir, "tmp")
+        if (tmp.exists()) return
+        if (!tmp.mkdirs()) return
+        tmp.setReadable(true, false)
+        tmp.setWritable(true, false)
+        tmp.setExecutable(true, false)
+    }
 }
 
 /**
@@ -43,6 +58,11 @@ internal class LinuxLikeShellLauncher(private val runtime: LinuxLikeRuntimeManag
             throw IllegalStateException(info["message"] ?: "Debian runtime unavailable")
         }
         val shell = LinuxLikeShellSpec.pickShell(runtime.rootfsDir)
+        try {
+            LinuxLikeShellSpec.ensureGuestTmp(runtime.rootfsDir)
+        } catch (_: Exception) {
+            // The shell still starts; only apt needs the directory.
+        }
         val command = runtime.buildGuestExecCommand(
             LinuxLikeShellSpec.shellArguments(shell),
             workingDir = LinuxLikeShellSpec.resolveWorkingDir(workingDir),
