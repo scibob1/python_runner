@@ -1,0 +1,19 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:python_runner/features/ssh/application/terminal_mode_prefs.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues(<String, Object>{}));
+  tearDown(() => SharedPreferences.setMockInitialValues(<String, Object>{}));
+
+  test('the classic mode is the default', () async {
+    expect(await TerminalModePrefs.load(), TerminalMode.classic);
+  });
+
+  test('the chosen mode is remembered', () async {
+    await TerminalModePrefs.save(TerminalMode.pty);
+    expect(await TerminalModePrefs.load(), TerminalMode.pty);
+    await TerminalModePrefs.save(TerminalMode.classic);
+    expect(await TerminalModePrefs.load(), TerminalMode.classic);
+  });
+}
