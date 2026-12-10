@@ -20,6 +20,17 @@ void main() {
     );
   });
 
+  test('the local shell opens on a PTY only for PTY mode with one-line display',
+      () {
+    expect(
+      localUsesPty(TerminalMode.pty, DebianPtyDisplay.scroll),
+      isTrue,
+    );
+    expect(localUsesPty(TerminalMode.pty, DebianPtyDisplay.wrap), isFalse);
+    expect(localUsesPty(TerminalMode.classic, DebianPtyDisplay.scroll), isFalse);
+    expect(localUsesPty(TerminalMode.classic, DebianPtyDisplay.wrap), isFalse);
+  });
+
   test('the chosen mode is remembered', () async {
     await TerminalModePrefs.save(TerminalMode.pty);
     expect(await TerminalModePrefs.load(), TerminalMode.pty);

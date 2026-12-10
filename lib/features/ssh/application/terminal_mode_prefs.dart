@@ -22,6 +22,14 @@ enum DebianPtyDisplay {
   scroll,
 }
 
+/// Whether a new "Local shell" opens on a PTY. Android's own sh (mksh) can
+/// only scroll a long command sideways; it cannot wrap it. So the local shell
+/// uses the PTY only with the one-line choice, where its full commands are
+/// printed after Enter; with "wrap" it opens as a classic session, which wraps
+/// and shows every command in full.
+bool localUsesPty(TerminalMode mode, DebianPtyDisplay display) =>
+    mode == TerminalMode.pty && display == DebianPtyDisplay.scroll;
+
 class TerminalModePrefs {
   const TerminalModePrefs._();
 

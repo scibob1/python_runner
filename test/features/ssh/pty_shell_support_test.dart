@@ -71,8 +71,14 @@ void main() {
   });
 
   test('mksh start-up file turns on emacs editing and Tab completion', () {
-    expect(mkshInteractiveRc, contains('set -o emacs'));
-    expect(mkshInteractiveRc, contains("bind '^I=complete'"));
+    final rc = mkshInteractiveRc(echoCommands: false);
+    expect(rc, contains('set -o emacs'));
+    expect(rc, contains("bind '^I=complete'"));
+    expect(rc, isNot(contains('set -v')));
+  });
+
+  test('mksh start-up file can print every command in full', () {
+    expect(mkshInteractiveRc(echoCommands: true), endsWith('set -v\n'));
   });
 
   test('exit descriptions', () {

@@ -60,12 +60,15 @@ Future<PtyLaunch> localPtyLaunch() async {
   final custom = await LocalShellPrefs.loadStartDir();
   if (custom != null && Directory(custom).existsSync()) dir = custom;
   final shell = File('/system/bin/sh').existsSync() ? '/system/bin/sh' : 'sh';
+  final display = await TerminalModePrefs.loadDebianDisplay();
   // Kept in the app's private directory, not in the start directory.
   var rcPath = '';
   try {
     final rc = File('${support.path}/pty/mkshrc');
     await rc.parent.create(recursive: true);
-    await rc.writeAsString(mkshInteractiveRc);
+    await rc.writeAsString(
+      mkshInteractiveRc(echoCommands: display == DebianPtyDisplay.scroll),
+    );
     rcPath = rc.path;
   } catch (_) {
     // Without the file the shell still starts, just without line editing.

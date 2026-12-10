@@ -21,7 +21,12 @@ List<String> ptyGuestEnvironment({required bool scroll}) {
 
 /// Start-up file for Android's own sh (mksh) on a PTY: line editing on, and
 /// Tab completes. Without it the shell has no cursor movement or completion.
-const String mkshInteractiveRc = "set -o emacs\nbind '^I=complete'\n";
+///
+/// mksh scrolls a long command sideways and has no hook that runs before a
+/// command, so the only way to get the full text into the terminal is
+/// `set -v`: every command is printed once more, in full, as it is read.
+String mkshInteractiveRc({required bool echoCommands}) =>
+    "set -o emacs\nbind '^I=complete'\n${echoCommands ? 'set -v\n' : ''}";
 
 /// The guest shell arguments for a shell that has a real terminal: the
 /// pipe-mode launch turns line editing off (`--noediting`) because the app
