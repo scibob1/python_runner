@@ -66,9 +66,10 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
 
   Future<void> _openLocal() async {
     final mode = await TerminalModePrefs.load();
+    final display = await TerminalModePrefs.loadDebianDisplay();
     if (!mounted) return;
     try {
-      final session = mode == TerminalMode.pty
+      final session = localUsesPty(mode, display)
           ? _manager.createPtyLocal()
           : _manager.createLocal();
       await openTerminalHub(context, sessionId: session.id);
