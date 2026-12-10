@@ -214,9 +214,10 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
 
   Future<void> _newLocal() async {
     final mode = await TerminalModePrefs.load();
+    final display = await TerminalModePrefs.loadDebianDisplay();
     if (!mounted) return;
     try {
-      final session = mode == TerminalMode.pty
+      final session = localUsesPty(mode, display)
           ? _manager.createPtyLocal()
           : _manager.createLocal();
       setState(() => _activeId = session.id);
@@ -251,8 +252,12 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
     final t = SshText.of(context);
     final profiles = await SshProfileStore.instance.loadProfiles();
     final mode = await TerminalModePrefs.load();
+    final display = await TerminalModePrefs.loadDebianDisplay();
     if (!mounted) return;
     final modeName = mode == TerminalMode.pty
+        ? t('PTY 模式', 'PTY mode')
+        : t('传统模式', 'Classic mode');
+    final localName = localUsesPty(mode, display)
         ? t('PTY 模式', 'PTY mode')
         : t('传统模式', 'Classic mode');
     await showModalBottomSheet<void>(
@@ -267,8 +272,8 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
               title: Text(t('本机 Shell', 'Local shell')),
               subtitle: Text(
                 t(
-                  'Android 自带 sh，看不到 Debian 里的文件 · $modeName',
-                  "Android's own sh, cannot see Debian files · $modeName",
+                  'Android 自带 sh，看不到 Debian 里的文件 · $localName',
+                  "Android's own sh, cannot see Debian files · $localName",
                 ),
               ),
               onTap: () {
