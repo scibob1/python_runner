@@ -57,8 +57,17 @@ void main() {
     );
   });
 
-  test('bash is told to scroll long commands sideways', () {
-    expect(ptyGuestEnvironment.single, contains('horizontal-scroll-mode on'));
+  test('wrapping adds nothing to the guest environment', () {
+    expect(ptyGuestEnvironment(scroll: false), isEmpty);
+  });
+
+  test('scrolling turns on horizontal scroll and prints the full command', () {
+    final env = ptyGuestEnvironment(scroll: true);
+    expect(env, hasLength(2));
+    expect(env.first, contains('horizontal-scroll-mode on'));
+    expect(env.last, startsWith('PS0='));
+    expect(env.last, contains('history 1'));
+    expect(env.last, contains(r'${COLUMNS:-80}'));
   });
 
   test('mksh start-up file turns on emacs editing and Tab completion', () {

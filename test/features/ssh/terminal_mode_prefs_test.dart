@@ -10,6 +10,16 @@ void main() {
     expect(await TerminalModePrefs.load(), TerminalMode.classic);
   });
 
+  test('long Debian PTY commands wrap by default and the choice is kept',
+      () async {
+    expect(await TerminalModePrefs.loadDebianDisplay(), DebianPtyDisplay.wrap);
+    await TerminalModePrefs.saveDebianDisplay(DebianPtyDisplay.scroll);
+    expect(
+      await TerminalModePrefs.loadDebianDisplay(),
+      DebianPtyDisplay.scroll,
+    );
+  });
+
   test('the chosen mode is remembered', () async {
     await TerminalModePrefs.save(TerminalMode.pty);
     expect(await TerminalModePrefs.load(), TerminalMode.pty);

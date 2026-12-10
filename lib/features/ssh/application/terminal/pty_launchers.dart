@@ -4,6 +4,7 @@ import 'package:flutter_pty2/flutter_pty2.dart' show PtyEnvironment;
 import 'package:path_provider/path_provider.dart';
 
 import '../local_shell_prefs.dart';
+import '../terminal_mode_prefs.dart';
 import 'debian_shell_bridge.dart';
 import 'pty_shell_support.dart';
 
@@ -35,12 +36,15 @@ typedef PtyLauncher = Future<PtyLaunch> Function();
 /// The Debian guest shell (proot) on a PTY, with the shell's own line editor.
 Future<PtyLaunch> debianPtyLaunch(DebianShellBridge bridge) async {
   final launch = await bridge.prepare();
+  final display = await TerminalModePrefs.loadDebianDisplay();
   return PtyLaunch(
     executable: launch.executable,
     arguments: ptyShellArguments(
       launch.arguments,
       shell: launch.shell,
-      guestEnvironment: ptyGuestEnvironment,
+      guestEnvironment: ptyGuestEnvironment(
+        scroll: display == DebianPtyDisplay.scroll,
+      ),
     ),
     environment: PtyEnvironment.replace(launch.environment),
     tempDir: launch.tempDir,

@@ -9,14 +9,43 @@ enum TerminalMode {
   pty,
 }
 
+/// How the Debian PTY shell shows a command that is longer than the screen.
+enum DebianPtyDisplay {
+  /// The command wraps over several rows and is shown in full. Rotating the
+  /// screen can leave blank rows or stop deletion at a row start, because the
+  /// terminal re-flows the rows while bash redraws them.
+  wrap,
+
+  /// The command stays on one row and scrolls sideways, which survives
+  /// rotation. After a long command is run, its full text is printed once
+  /// (dimmed) so that copying the terminal text is complete.
+  scroll,
+}
+
 class TerminalModePrefs {
   const TerminalModePrefs._();
 
   static const String key = 'terminal_mode';
+  static const String displayKey = 'debian_pty_display';
 
   static Future<TerminalMode> load() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(key) == 'pty' ? TerminalMode.pty : TerminalMode.classic;
+  }
+
+  static Future<DebianPtyDisplay> loadDebianDisplay() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(displayKey) == 'scroll'
+        ? DebianPtyDisplay.scroll
+        : DebianPtyDisplay.wrap;
+  }
+
+  static Future<void> saveDebianDisplay(DebianPtyDisplay display) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      displayKey,
+      display == DebianPtyDisplay.scroll ? 'scroll' : 'wrap',
+    );
   }
 
   static Future<void> save(TerminalMode mode) async {
