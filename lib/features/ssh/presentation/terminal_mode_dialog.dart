@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../application/proot_debug_prefs.dart';
 import '../application/terminal_mode_prefs.dart';
 import 'ssh_text.dart';
 
@@ -8,6 +9,7 @@ import 'ssh_text.dart';
 Future<void> showTerminalModeDialog(BuildContext context) async {
   var mode = await TerminalModePrefs.load();
   var display = await TerminalModePrefs.loadDebianDisplay();
+  var debug = await ProotDebugPrefs.load();
   if (!context.mounted) return;
   await showDialog<void>(
     context: context,
@@ -107,6 +109,37 @@ Future<void> showTerminalModeDialog(BuildContext context) async {
                   'One line, full text after running',
                   '输入时只显示光标附近一段，旋转屏幕不会错乱，Tab 补全和光标移动都在。Debian 终端：按回车后用暗色再打印一次完整命令（命令接近屏幕宽度时）。本机 Shell：每条命令执行时都会再完整打印一遍（Android 自带的 sh 没法只对长命令这样）。复制就不会缺字。',
                   'While typing, only the part near the cursor is shown, so rotating is safe, and Tab completion and cursor movement work. Debian terminal: after Enter the full command is printed once more in a dim colour (when it is about as long as the screen is wide). Local shell: every command is printed once more in full when it runs (Android\'s own sh cannot do that for long commands only). Copying is complete either way.',
+                ),
+                const Divider(),
+                Text(
+                  t('排查用：proot 调试信息', 'Troubleshooting: proot debug output'),
+                  style: Theme.of(ctx).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final entry in <(ProotDebugLevel, String, String)>[
+                      (ProotDebugLevel.off, '关', 'Off'),
+                      (ProotDebugLevel.brief, '简要', 'Brief'),
+                      (ProotDebugLevel.detailed, '详细', 'Detailed'),
+                    ])
+                      ChoiceChip(
+                        label: Text(t(entry.$2, entry.$3)),
+                        selected: debug == entry.$1,
+                        onSelected: (_) async {
+                          await ProotDebugPrefs.save(entry.$1);
+                          setState(() => debug = entry.$1);
+                        },
+                      ),
+                  ],
+                ),
+                Text(
+                  t(
+                    '打开后，新开的 Debian 终端里 proot 会把自己的调试信息直接打印在终端里（内容很多），只用来查 Debian 里的问题，平时请保持“关”。',
+                    'When on, proot prints its own debug output into new Debian terminals (a lot of it). Only for finding problems inside Debian; keep it Off otherwise.',
+                  ),
+                  style: Theme.of(ctx).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 8),
                 Text(
