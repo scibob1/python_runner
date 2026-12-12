@@ -9,6 +9,7 @@ import '../log/session_logger.dart';
 import '../log/terminal_logs.dart';
 import '../python_launch.dart';
 import '../ssh_connection.dart' show HostKeyPrompt;
+import 'wrap_aware_echo.dart';
 
 /// What a session needs from the screen it is shown on: dialogs, and the
 /// run console for the built-in `python` command. A session started while no
@@ -148,9 +149,18 @@ abstract class TerminalSession extends ChangeNotifier {
 
   /// Local echo of typed characters: shown and readable, but not logged as
   /// output (the command itself is logged as a command).
+  ///
+  /// Erasing at the start of a wrapped row moves the cursor up explicitly
+  /// instead of relying on a backspace to wrap back (see wrap_aware_echo.dart).
   @protected
   void echo(String text) {
-    terminal.write(text);
+    writeWrapAwareEcho(
+      text,
+      cursorX: () => terminal.buffer.cursorX,
+      cursorY: () => terminal.buffer.cursorY,
+      columns: () => terminal.viewWidth,
+      write: terminal.write,
+    );
     ring.append(stripAnsi(text));
   }
 

@@ -48,6 +48,8 @@ class ScriptExecutionController(
             return prefix + content.takeLast(limit)
         }
 
+        val length: Int get() = content.length
+
         override fun toString(): String =
             (if (truncated) "[输出已截断]\n" else "") + content.toString()
     }
@@ -450,64 +452,123 @@ class ScriptExecutionController(
             val stdout = BoundedOutputBuffer(MAX_CAPTURED_OUTPUT_CHARS)
             val stderr = BoundedOutputBuffer(MAX_CAPTURED_OUTPUT_CHARS)
             var executionTempDir: String? = null
+            var captureFailed = false
             try {
-                val processBuilder = ProcessBuilder(command)
-                processBuilder.redirectErrorStream(false)
-                linuxLikeRuntimeManager.applyHostEnvironment(
-                    processBuilder.environment(),
-                    executionEnvironment
-                )
-                executionTempDir = processBuilder.environment()["PROOT_TMP_DIR"]
-                val process = processBuilder.start()
-                LiveExecutionWorkers.track(process)
-                synchronized(executionStateLock) {
-                    currentExecutionProcess = process
-                }
+                // proot's loader sometimes fails to start the program (exit 182, ~0.3 s, no output) and
+                // the very same run works when started again: retry, and keep a post-mortem.
+                var attempt = 0
+                while (true) {
+                    attempt++
+                    val attemptStartedAt = System.nanoTime()
+                    val processBuilder = ProcessBuilder(command)
+                    processBuilder.redirectErrorStream(false)
+                    linuxLikeRuntimeManager.applyHostEnvironment(
+                        processBuilder.environment(),
+                        executionEnvironment
+                    )
+                    val attemptTempDir = processBuilder.environment()["PROOT_TMP_DIR"]
+                    executionTempDir = attemptTempDir
+                    val process = processBuilder.start()
+                    LiveExecutionWorkers.track(process)
+                    synchronized(executionStateLock) {
+                        currentExecutionProcess = process
+                    }
 
-                val stdoutCapture =
-                    collectProcessOutput(process.inputStream, "stdout", stdout, true, executionId, stopRequested)
-                val stderrCapture =
-                    collectProcessOutput(process.errorStream, "stderr", stderr, true, executionId, stopRequested)
+                    val stdoutCapture =
+                        collectProcessOutput(process.inputStream, "stdout", stdout, true, executionId, stopRequested)
+                    val stderrCapture =
+                        collectProcessOutput(process.errorStream, "stderr", stderr, true, executionId, stopRequested)
 
-                if (timeoutSeconds > 0) {
-                    val watchdogThread = Thread {
-                        try {
-                            val timeoutMs = timeoutSeconds.toLong()
-                                .coerceAtMost(Long.MAX_VALUE / 1000L) * 1000L
-                            Thread.sleep(timeoutMs)
-                            if (process.isAlive) {
-                                timedOut.set(true)
-                                stopRequested.set(true)
-                                sendLog(
-                                    "stderr",
-                                    "脚本执行超时（${timeoutSeconds}秒），已强制停止",
-                                    executionId
-                                )
-                                stopProcessTree(process, executionId = executionId)
+                    if (timeoutSeconds > 0) {
+                        val watchdogThread = Thread {
+                            try {
+                                val timeoutMs = timeoutSeconds.toLong()
+                                    .coerceAtMost(Long.MAX_VALUE / 1000L) * 1000L
+                                Thread.sleep(timeoutMs)
+                                if (process.isAlive) {
+                                    timedOut.set(true)
+                                    stopRequested.set(true)
+                                    sendLog(
+                                        "stderr",
+                                        "脚本执行超时（${timeoutSeconds}秒），已强制停止",
+                                        executionId
+                                    )
+                                    stopProcessTree(process, executionId = executionId)
+                                }
+                            } catch (_: InterruptedException) {}
+                        }.also { it.name = "linux-like-timeout-watchdog"; it.isDaemon = true }
+                        synchronized(executionStateLock) {
+                            if (currentExecutionId == executionId) {
+                                currentWatchdogThread = watchdogThread
                             }
-                        } catch (_: InterruptedException) {}
-                    }.also { it.name = "linux-like-timeout-watchdog"; it.isDaemon = true }
+                        }
+                        watchdogThread.start()
+                    }
+
+                    exitCode = process.waitFor()
+                    closeProcessStdin(process, executionId)
+                    stdoutCapture.thread.join()
+                    stderrCapture.thread.join()
+                    captureFailed = stdoutCapture.failed.get() || stderrCapture.failed.get()
+                    val elapsedMillis = (System.nanoTime() - attemptStartedAt) / 1_000_000L
+                    if (!ProotLoaderFailure.shouldRetry(
+                            exitCode, elapsedMillis, stdout.length > 0 || stderr.length > 0,
+                            stopRequested.get(), timedOut.get(), attempt
+                        )
+                    ) {
+                        break
+                    }
+                    writeScriptErrorLog(
+                        executionTarget.displayName,
+                        "proot loader failed (exit ${ProotLoaderFailure.EXIT_CODE}), retrying (attempt $attempt)",
+                        ProotLoaderFailure.postMortem(
+                            attempt,
+                            elapsedMillis,
+                            listOf(
+                                "proot" to File(linuxLikeRuntimeManager.prootPath),
+                                "python" to File(linuxLikeRuntimeManager.pythonPath),
+                                "env" to File(linuxLikeRuntimeManager.rootfsDir, "usr/bin/env"),
+                                "ld.so" to File(
+                                    linuxLikeRuntimeManager.rootfsDir,
+                                    "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
+                                )
+                            ),
+                            attemptTempDir
+                        )
+                    )
+                    sendLog(
+                        "stderr",
+                        "[运行时] Debian 启动失败（proot 加载器退出码 ${ProotLoaderFailure.EXIT_CODE}），自动重试 " +
+                            "$attempt/${ProotLoaderFailure.MAX_RETRIES}",
+                        executionId
+                    )
                     synchronized(executionStateLock) {
                         if (currentExecutionId == executionId) {
-                            currentWatchdogThread = watchdogThread
+                            currentWatchdogThread?.interrupt()
+                            currentWatchdogThread = null
                         }
                     }
-                    watchdogThread.start()
+                    try {
+                        linuxLikeRuntimeManager.cleanupExecutionTempDir(attemptTempDir)
+                    } catch (e: Exception) {
+                        reportFailure("清理 Debian 临时目录", e, executionId)
+                    }
+                    try {
+                        Thread.sleep(ProotLoaderFailure.RETRY_DELAY_MILLIS)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    if (stopRequested.get()) break
                 }
-
-                exitCode = process.waitFor()
-                closeProcessStdin(process, executionId)
-                stdoutCapture.thread.join()
-                stderrCapture.thread.join()
                 status = when {
                     timedOut.get() -> "timeout"
                     stopRequested.get() -> "stopped"
-                    stdoutCapture.failed.get() || stderrCapture.failed.get() -> "error"
+                    captureFailed -> "error"
                     exitCode == 0 -> "completed"
                     else -> "error"
                 }
                 if (status == "error" || status == "timeout") {
-                    if (stdoutCapture.failed.get() || stderrCapture.failed.get()) {
+                    if (captureFailed) {
                         sendLog("stderr", "输出捕获失败，无法确认脚本输出完整性", executionId)
                     }
                     writeScriptErrorLog(
@@ -535,10 +596,17 @@ class ScriptExecutionController(
                         reportFailure("清理 Python 缓存", e, executionId)
                     }
                 }
-                synchronized(executionStateLock) {
-                    currentExecutionProcess = null
-                    currentExecutionThread = null
-                    currentExecutionId = null
+                // A run that was replaced by a newer one must not clear the newer run's state or
+                // stop the foreground service the newer run just started.
+                val wasCurrent = synchronized(executionStateLock) {
+                    if (currentExecutionId == executionId) {
+                        currentExecutionProcess = null
+                        currentExecutionThread = null
+                        currentExecutionId = null
+                        true
+                    } else {
+                        false
+                    }
                 }
                 try {
                     linuxLikeRuntimeManager.cleanupExecutionTempDir(executionTempDir)
@@ -546,7 +614,7 @@ class ScriptExecutionController(
                     reportFailure("清理 Debian 临时目录", e, executionId)
                 }
                 sendStatus(executionId, status, exitCode)
-                stopForegroundService()
+                if (wasCurrent) stopForegroundService()
             }
         }.also { it.name = "linux-like-exec" }
         synchronized(executionStateLock) {
