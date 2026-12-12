@@ -56,6 +56,20 @@ class DebianShellLaunch {
         compatMode: compatMode,
       );
 
+  /// The same launch with `NAME=value` [entries] put in front of the guest shell,
+  /// where `env -i` takes them. Unchanged when the shell is not in the command.
+  DebianShellLaunch withGuestEnvironment(List<String> entries) {
+    final index = command.indexOf(shell);
+    if (entries.isEmpty || shell.isEmpty || index <= 0) return this;
+    return DebianShellLaunch(
+      command: List<String>.of(command)..insertAll(index, entries),
+      environment: environment,
+      tempDir: tempDir,
+      shell: shell,
+      compatMode: compatMode,
+    );
+  }
+
   String get executable => command.first;
 
   List<String> get arguments => command.sublist(1);

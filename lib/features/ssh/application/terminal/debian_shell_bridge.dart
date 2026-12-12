@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 
 import '../proot_debug_prefs.dart';
 import 'debian_shell_support.dart';
+import 'guest_exec_shim.dart';
 
 /// The native calls behind the Debian terminal and the Debian runtime settings.
 class DebianShellBridge {
@@ -20,9 +21,16 @@ class DebianShellBridge {
     if (raw == null) {
       throw StateError('The native side returned no launch description');
     }
-    final launch = DebianShellLaunch.fromMap(raw);
+    var launch = DebianShellLaunch.fromMap(raw);
     final extra = prootDebugEnvironment(await ProotDebugPrefs.load());
-    return extra.isEmpty ? launch : launch.withEnvironment(extra);
+    if (extra.isNotEmpty) launch = launch.withEnvironment(extra);
+    await GuestExecShim.ensureSource();
+    if (await GuestExecShim.isInstalled()) {
+      launch = launch.withGuestEnvironment(const <String>[
+        GuestExecShim.preloadEntry,
+      ]);
+    }
+    return launch;
   }
 
   /// Gives the shell's temporary proot directory back; never throws.
