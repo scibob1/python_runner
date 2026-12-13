@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../application/proot_debug_prefs.dart';
+import '../application/terminal/guest_exec_shim.dart';
 import '../application/terminal_mode_prefs.dart';
 import 'ssh_text.dart';
 
@@ -10,6 +12,8 @@ Future<void> showTerminalModeDialog(BuildContext context) async {
   var mode = await TerminalModePrefs.load();
   var display = await TerminalModePrefs.loadDebianDisplay();
   var debug = await ProotDebugPrefs.load();
+  await GuestExecShim.ensureSource();
+  final shimInstalled = await GuestExecShim.isInstalled();
   if (!context.mounted) return;
   await showDialog<void>(
     context: context,
@@ -110,6 +114,49 @@ Future<void> showTerminalModeDialog(BuildContext context) async {
                   '输入时只显示光标附近一段，旋转屏幕不会错乱，Tab 补全和光标移动都在。Debian 终端：按回车后用暗色再打印一次完整命令（命令接近屏幕宽度时）。本机 Shell：每条命令执行时都会再完整打印一遍（Android 自带的 sh 没法只对长命令这样）。复制就不会缺字。',
                   'While typing, only the part near the cursor is shown, so rotating is safe, and Tab completion and cursor movement work. Debian terminal: after Enter the full command is printed once more in a dim colour (when it is about as long as the screen is wide). Local shell: every command is printed once more in full when it runs (Android\'s own sh cannot do that for long commands only). Copying is complete either way.',
                 ),
+                const Divider(),
+                Text(
+                  t(
+                    'Debian 脚本兼容层（实验）',
+                    'Debian script compatibility (experimental)',
+                  ),
+                  style: Theme.of(ctx).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  t(
+                    '这台手机上，在 Debian 里直接运行以 #! 开头的脚本会报“bad interpreter: Bad address”，apt 的签名检查、dpkg 的安装脚本、./configure 都会因此失败。装上这个小库后，脚本改由解释器直接启动。',
+                    'On this phone, running a script that starts with #! directly inside Debian fails with "bad interpreter: Bad address", which breaks apt signature checks, dpkg install scripts and ./configure. With this small library, scripts are started through their interpreter instead.',
+                  ),
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  shimInstalled
+                      ? t(
+                          '状态：已安装，新开的 Debian 终端会自动启用。关闭它：rm ${GuestExecShim.guestLibraryPath}',
+                          'Status: installed; new Debian terminals use it. To turn it off: rm ${GuestExecShim.guestLibraryPath}',
+                        )
+                      : t(
+                          '状态：未安装。在 Debian 终端里运行下面这一行，编译一次（Debian 里要有 gcc）：',
+                          'Status: not installed. Run this line once in a Debian terminal (Debian needs gcc):',
+                        ),
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                if (!shimInstalled) ...[
+                  const SizedBox(height: 4),
+                  SelectableText(
+                    GuestExecShim.compileCommand,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.copy, size: 16),
+                    label: Text(t('复制命令', 'Copy the command')),
+                    onPressed: () => Clipboard.setData(
+                      const ClipboardData(text: GuestExecShim.compileCommand),
+                    ),
+                  ),
+                ],
                 const Divider(),
                 Text(
                   t('排查用：proot 调试信息', 'Troubleshooting: proot debug output'),
