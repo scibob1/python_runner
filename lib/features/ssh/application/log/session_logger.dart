@@ -10,6 +10,21 @@ final RegExp _secretPrompt = RegExp(
   caseSensitive: false,
 );
 
+/// [text] without the line a shell echoed for [command] (its prompt and the typed
+/// text), when that line is the last thing in [text]. A real terminal (PTY, SSH)
+/// echoes what is typed, so without this the command would be logged twice: once
+/// as the command and once as the first line of the output.
+String withoutEcho(String text, String command) {
+  final typed = command.trim();
+  if (typed.isEmpty) return text;
+  final body = text.trimRight();
+  if (!body.endsWith(typed)) return text;
+  final commandStart = body.length - typed.length;
+  final lineStart =
+      commandStart == 0 ? 0 : body.lastIndexOf('\n', commandStart - 1) + 1;
+  return body.substring(0, lineStart);
+}
+
 /// Writes what happens in one terminal session to the terminal log.
 ///
 /// Output is collected into blocks (about a second or 4000 characters) and
@@ -60,7 +75,7 @@ class SessionLogger {
 
   /// A finished command line.
   void input(String line, {String actor = 'human'}) {
-    flushOutput();
+    flushOutput(echoOf: line);
     final hidden = _expectSecret;
     _expectSecret = false;
     _emit(
@@ -125,15 +140,18 @@ class SessionLogger {
     }
   }
 
-  void flushOutput() {
+  /// Writes the collected output as one record. With [echoOf], the shell's echo
+  /// of that command is left out (see [withoutEcho]).
+  void flushOutput({String? echoOf}) {
     _timer?.cancel();
     _timer = null;
     if (_out.isEmpty) return;
     final raw = _out.toString();
     _out.clear();
-    final text = stripAnsi(raw);
+    var text = stripAnsi(raw);
     final tail = text.length > 160 ? text.substring(text.length - 160) : text;
     if (_secretPrompt.hasMatch(tail)) _expectSecret = true;
+    if (echoOf != null) text = withoutEcho(text, echoOf);
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
     final lines = trimmed.split('\n');
