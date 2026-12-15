@@ -37,7 +37,6 @@ class SshSession extends TerminalSession {
   StreamSubscription<String>? _errSub;
   int _generation = 0;
   DateTime? _connectedAt;
-  int _resizeLogged = 0;
 
   Future<void> _teardown() async {
     terminal.onOutput = null;
@@ -172,7 +171,6 @@ class SshSession extends TerminalSession {
         .listen(emit);
     terminal.onOutput = (data) => _write(filter.apply(data), 'human');
     terminal.onResize = (width, height, pixelWidth, pixelHeight) {
-      _logResize(width, height);
       session.resizeTerminal(width, height, pixelWidth, pixelHeight);
     };
     _connectedAt = DateTime.now();
@@ -184,17 +182,6 @@ class SshSession extends TerminalSession {
     );
     setStatus(TerminalSessionStatus.running);
     unawaited(_watch(session, generation));
-  }
-
-  /// Measurement: every window size change is sent to the remote shell, which
-  /// may redraw its prompt. Only the first 50 are logged.
-  void _logResize(int width, int height) {
-    if (_resizeLogged > 50) return;
-    _resizeLogged++;
-    logger.event(
-      'resize',
-      _resizeLogged > 50 ? 'resize logging stopped' : '${width}x$height',
-    );
   }
 
   Future<void> _watch(SSHSession session, int generation) async {
