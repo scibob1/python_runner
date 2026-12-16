@@ -141,14 +141,16 @@ class SessionLogger {
   }
 
   /// Writes the collected output as one record. With [echoOf], the shell's echo
-  /// of that command is left out (see [withoutEcho]).
+  /// of that command is left out (see [withoutEcho]). Redraws of the prompt line
+  /// (backspaces, cursor moves) leave no text, so a block of only those is not
+  /// recorded.
   void flushOutput({String? echoOf}) {
     _timer?.cancel();
     _timer = null;
     if (_out.isEmpty) return;
     final raw = _out.toString();
     _out.clear();
-    var text = stripAnsi(raw);
+    var text = plainText(raw);
     final tail = text.length > 160 ? text.substring(text.length - 160) : text;
     if (_secretPrompt.hasMatch(tail)) _expectSecret = true;
     if (echoOf != null) text = withoutEcho(text, echoOf);
