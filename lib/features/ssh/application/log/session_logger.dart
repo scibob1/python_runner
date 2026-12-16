@@ -30,21 +30,30 @@ String withoutEcho(String text, String command) {
 /// Output is collected into blocks (about a second or 4000 characters) and
 /// stored without control sequences. A line typed right after a password
 /// prompt is recorded as hidden, never as text.
+///
+/// While keystrokes are coming in ([feedInput]) the output is the shell echoing
+/// them, so it is held back until Enter (or [typingHold] without a key) instead
+/// of being cut into pieces every second.
 class SessionLogger {
   SessionLogger({
     required this.sessionId,
     required this.sink,
     this.flushDelay = const Duration(seconds: 1),
+    this.typingHold = const Duration(seconds: 5),
   });
 
   final String sessionId;
   final LogSink sink;
   final Duration flushDelay;
 
+  /// How long output stays held back after the last key.
+  final Duration typingHold;
+
   final StringBuffer _out = StringBuffer();
   final StringBuffer _typed = StringBuffer();
   Timer? _timer;
   bool _expectSecret = false;
+  bool _typing = false;
 
   /// True while the terminal is showing a password prompt: the next typed
   /// line is recorded as hidden. Call [flushOutput] first for a fresh answer.
@@ -61,6 +70,7 @@ class SessionLogger {
     String actor = 'system',
   }) {
     flushOutput();
+    _typing = false;
     _emit(
       LogRecord.now(
         k: kind,
@@ -76,6 +86,7 @@ class SessionLogger {
   /// A finished command line.
   void input(String line, {String actor = 'human'}) {
     flushOutput(echoOf: line);
+    _typing = false;
     final hidden = _expectSecret;
     _expectSecret = false;
     _emit(
@@ -91,6 +102,10 @@ class SessionLogger {
 
   /// Raw keystrokes (SSH sessions only see these): collects them into lines.
   void feedInput(String data, {String actor = 'human'}) {
+    if (data.isEmpty) return;
+    _typing = true;
+    _timer?.cancel();
+    _timer = _out.isEmpty ? null : Timer(typingHold, _flushAfterTyping);
     final runes = data.runes.toList();
     var i = 0;
     while (i < runes.length) {
@@ -112,7 +127,15 @@ class SessionLogger {
         if (rune == 0x0d && i < runes.length && runes[i] == 0x0a) i++;
         final line = _typed.toString();
         _typed.clear();
-        if (line.trim().isNotEmpty || _expectSecret) input(line, actor: actor);
+        if (line.trim().isNotEmpty || _expectSecret) {
+          input(line, actor: actor);
+        } else {
+          // An empty Enter: nothing to pair the output with, so it goes back to
+          // the normal schedule.
+          _typing = false;
+          _timer?.cancel();
+          _timer = _out.isEmpty ? null : Timer(flushDelay, flushOutput);
+        }
       } else if (rune == 0x7f || rune == 0x08) {
         final text = _typed.toString();
         if (text.isNotEmpty) {
@@ -133,17 +156,29 @@ class SessionLogger {
   /// Output as the terminal received it (with control sequences).
   void output(String raw) {
     _out.write(raw);
-    if (_out.length >= 4000) {
+    if (_typing) {
+      _timer ??= Timer(typingHold, _flushAfterTyping);
+    } else if (_out.length >= 4000) {
       flushOutput();
     } else {
       _timer ??= Timer(flushDelay, flushOutput);
     }
   }
 
+  void _flushAfterTyping() {
+    _typing = false;
+    flushOutput();
+  }
+
   /// Writes the collected output as one record. With [echoOf], the shell's echo
   /// of that command is left out (see [withoutEcho]). Redraws of the prompt line
   /// (backspaces, cursor moves) leave no text, so a block of only those is not
   /// recorded.
+  ///
+  /// When the line was typed with keys and, after the echo is removed, only one
+  /// line is left, that line is the shell redrawing the prompt while the line
+  /// was edited (arrow keys, history, completion), not output, and it is not
+  /// recorded. A password prompt is the exception.
   void flushOutput({String? echoOf}) {
     _timer?.cancel();
     _timer = null;
@@ -152,11 +187,13 @@ class SessionLogger {
     _out.clear();
     var text = plainText(raw);
     final tail = text.length > 160 ? text.substring(text.length - 160) : text;
-    if (_secretPrompt.hasMatch(tail)) _expectSecret = true;
+    final secretPrompt = _secretPrompt.hasMatch(tail);
+    if (secretPrompt) _expectSecret = true;
     if (echoOf != null) text = withoutEcho(text, echoOf);
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
     final lines = trimmed.split('\n');
+    if (echoOf != null && _typing && lines.length == 1 && !secretPrompt) return;
     final headline = lines.first.length > 100
         ? '${lines.first.substring(0, 100)}…'
         : lines.first;
@@ -172,6 +209,8 @@ class SessionLogger {
   }
 
   void dispose() {
+    _timer?.cancel();
+    _timer = null;
     flushOutput();
   }
 }
