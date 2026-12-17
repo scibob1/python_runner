@@ -85,6 +85,10 @@ class OutputRing {
   }
 }
 
+/// How long after the app comes back to the foreground a connection that
+/// ends still counts as having been dropped while the app was away.
+const Duration kAwayGrace = Duration(seconds: 15);
+
 /// One terminal: its screen, its output history, its log, and a way to type
 /// into it. The same object is used by the person (keyboard) and the AI
 /// (`sendText`), so both see the same terminal.
@@ -131,6 +135,32 @@ abstract class TerminalSession extends ChangeNotifier {
   bool get isAlive =>
       _status == TerminalSessionStatus.connecting ||
       _status == TerminalSessionStatus.running;
+
+  /// Whether the app is in the background, and how many times it has gone
+  /// there. Kept up to date by the lifecycle log through [noteAppState].
+  bool inBackground = false;
+  int backgroundEpisode = 0;
+  DateTime? _lastResumedAt;
+
+  /// Called when the app moves to the foreground or the background.
+  void noteAppState({required bool foreground}) {
+    if (foreground) {
+      if (inBackground) _lastResumedAt = DateTime.now();
+      inBackground = false;
+    } else {
+      if (!inBackground) backgroundEpisode++;
+      inBackground = true;
+    }
+  }
+
+  /// True while the app is in the background and for [kAwayGrace] after it
+  /// came back: a connection that ends then was most likely lost while the
+  /// system had the app frozen.
+  bool get droppedWhileAway {
+    if (inBackground) return true;
+    final resumed = _lastResumedAt;
+    return resumed != null && DateTime.now().difference(resumed) < kAwayGrace;
+  }
 
   @protected
   void setStatus(TerminalSessionStatus value, [String? detail]) {

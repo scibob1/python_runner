@@ -10,6 +10,11 @@ import '../ssh_profile_store.dart';
 import 'terminal_locale.dart';
 import 'terminal_session.dart';
 
+/// Window size changes are sent to the server after this quiet time. The
+/// on-screen keyboard resizes the terminal several times while it slides in,
+/// and the remote shell redraws its prompt for every size it is told.
+const Duration kSshResizeDebounce = Duration(milliseconds: 300);
+
 /// A script that is uploaded and run instead of opening a login shell.
 class SshRemoteTask {
   const SshRemoteTask({required this.fileName, required this.content});
@@ -35,12 +40,17 @@ class SshSession extends TerminalSession {
   SSHSession? _session;
   StreamSubscription<String>? _outSub;
   StreamSubscription<String>? _errSub;
+  Timer? _resizeTimer;
   int _generation = 0;
   DateTime? _connectedAt;
+  bool _hasConnected = false;
+  int _autoReconnectEpisode = -1;
 
   Future<void> _teardown() async {
     terminal.onOutput = null;
     terminal.onResize = null;
+    _resizeTimer?.cancel();
+    _resizeTimer = null;
     final out = _outSub;
     final err = _errSub;
     _outSub = null;
@@ -159,6 +169,21 @@ class SshSession extends TerminalSession {
     return '$error';
   }
 
+  static String _two(int value) => value.toString().padLeft(2, '0');
+
+  /// Between the old screen and the new connection, so it is clear where the
+  /// earlier session ends.
+  void _separator() {
+    final now = DateTime.now();
+    final clock = '${_two(now.hour)}:${_two(now.minute)}:${_two(now.second)}';
+    info(
+      tr(
+        '──────── 已重新连接 $clock ────────',
+        '──────── reconnected at $clock ────────',
+      ),
+    );
+  }
+
   void _attach(SSHSession session, int generation) {
     _session = session;
     _outSub = session.stdout
@@ -171,9 +196,14 @@ class SshSession extends TerminalSession {
         .listen(emit);
     terminal.onOutput = (data) => _write(filter.apply(data), 'human');
     terminal.onResize = (width, height, pixelWidth, pixelHeight) {
-      session.resizeTerminal(width, height, pixelWidth, pixelHeight);
+      _resizeTimer?.cancel();
+      _resizeTimer = Timer(kSshResizeDebounce, () {
+        session.resizeTerminal(width, height, pixelWidth, pixelHeight);
+      });
     };
     _connectedAt = DateTime.now();
+    if (_hasConnected) _separator();
+    _hasConnected = true;
     logger.event(
       'session',
       task == null
@@ -205,6 +235,23 @@ class SshSession extends TerminalSession {
           '${seconds == null ? '' : ' after ${seconds}s'}',
     );
     setStatus(TerminalSessionStatus.closed, 'ended');
+    // The system freezes the app a few seconds after it goes to the
+    // background, and the server drops the silent connection meanwhile. Reconnect
+    // once per time away; a session that ends while the app is in use stays
+    // ended (the person typed `exit`, or the server refused).
+    if (task == null &&
+        droppedWhileAway &&
+        _autoReconnectEpisode != backgroundEpisode) {
+      _autoReconnectEpisode = backgroundEpisode;
+      info(
+        tr(
+          '[应用在后台时连接断开，正在自动重连…]',
+          '[The connection dropped while the app was away, reconnecting…]',
+        ),
+      );
+      logger.event('session', 'auto reconnect', detail: 'dropped while away');
+      unawaited(start());
+    }
   }
 
   void _write(String data, String actor) {

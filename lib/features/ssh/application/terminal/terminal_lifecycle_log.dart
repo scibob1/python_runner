@@ -21,10 +21,11 @@ const int kFrozenGapSeconds = 3;
 String frozenSummary(int seconds) => 'app was frozen for about ${seconds}s';
 
 /// Writes app foreground/background changes into the logs of terminal sessions
-/// so that a dropped connection can be matched against the time spent away.
+/// so that a dropped connection can be matched against the time spent away,
+/// and tells the sessions whether the app is in the foreground.
 /// While the app is in the background it also ticks once a second: a tick that
 /// comes late is logged as a freeze, which tells a frozen app apart from a
-/// network that was cut. Measurement only: it does not touch the sessions.
+/// network that was cut.
 class TerminalLifecycleLog with WidgetsBindingObserver {
   TerminalLifecycleLog._(this._sessions);
 
@@ -94,7 +95,11 @@ class TerminalLifecycleLog with WidgetsBindingObserver {
     final now = DateTime.now();
     final summary = lifecycleSummary(state, _leftAt, now);
     _state = state;
-    if (state == AppLifecycleState.resumed) {
+    final foreground = state == AppLifecycleState.resumed;
+    for (final session in _sessions()) {
+      session.noteAppState(foreground: foreground);
+    }
+    if (foreground) {
       _stopTicker(now);
       _leftAt = null;
     } else {
