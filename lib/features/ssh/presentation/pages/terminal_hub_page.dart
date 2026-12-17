@@ -11,6 +11,7 @@ import '../../application/python_launch.dart';
 import '../../application/ssh_connection.dart' show HostKeyPrompt;
 import '../../application/ssh_profile_store.dart';
 import '../../application/terminal_mode_prefs.dart';
+import '../../application/terminal/debian_package_install.dart';
 import '../../application/terminal/debian_shell_session.dart';
 import '../../application/terminal/local_shell_session.dart';
 import '../../application/terminal/pty_shell_session.dart';
@@ -19,6 +20,7 @@ import '../../application/terminal/terminal_copy_support.dart';
 import '../../application/terminal/terminal_session.dart';
 import '../../domain/ssh_profile.dart';
 import '../debian_runtime_settings.dart';
+import '../install_packages_dialog.dart';
 import '../python_launcher.dart' as launcher;
 import '../python_run_dialogs.dart';
 import '../ssh_text.dart';
@@ -405,6 +407,28 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
     );
   }
 
+  /// A shell in the Debian guest, whether it runs over pipes or on a PTY.
+  bool _isDebian(TerminalSession? session) =>
+      session is DebianShellSession ||
+      (session is PtyShellSession && session.kind == 'debian-pty');
+
+  /// Types [command] into the Debian shell, if it is running.
+  bool _typeIntoDebian(TerminalSession session, String command) {
+    if (!session.isAlive) {
+      final t = SshText.of(context);
+      _toast(t('终端没有在运行', 'The terminal is not running'));
+      return false;
+    }
+    session.sendText(command);
+    return true;
+  }
+
+  Future<void> _installPackages(TerminalSession session) async {
+    final names = await showInstallPackagesDialog(context);
+    if (names == null || names.isEmpty || !mounted) return;
+    _typeIntoDebian(session, installPackagesCommand(names));
+  }
+
   PopupMenuItem<String> _item(SshText t, String value, String zh, String en) {
     return PopupMenuItem<String>(value: value, child: Text(t(zh, en)));
   }
@@ -439,6 +463,12 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
         ..add(_item(t, 'disconnect', '断开连接', 'Disconnect'))
         ..add(_item(t, 'reconnect', '重新连接', 'Reconnect'))
         ..add(_item(t, 'interrupt', '中断', 'Interrupt'));
+    }
+    if (_isDebian(session)) {
+      entries
+        ..add(const PopupMenuDivider())
+        ..add(_item(t, 'installPackage', '安装软件包…', 'Install packages…'))
+        ..add(_item(t, 'repairInstall', '修复安装状态', 'Repair install state'));
     }
     if (session != null) {
       entries
@@ -490,6 +520,10 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
         if (session != null) unawaited(session.restart());
       case 'closeTab':
         if (session != null) await _closeSession(session);
+      case 'installPackage':
+        if (session != null) await _installPackages(session);
+      case 'repairInstall':
+        if (session != null) _typeIntoDebian(session, repairInstallCommand());
       case 'copyAll':
         if (session != null) await _copyAllText(session);
       case 'clear':
