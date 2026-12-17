@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import '../proot_debug_prefs.dart';
+import 'apt_defaults.dart';
 import 'debian_shell_support.dart';
 import 'guest_exec_shim.dart';
 
@@ -25,6 +26,7 @@ class DebianShellBridge {
     final extra = prootDebugEnvironment(await ProotDebugPrefs.load());
     if (extra.isNotEmpty) launch = launch.withEnvironment(extra);
     await GuestExecShim.ensureSource();
+    await AptDefaults.ensure();
     if (await GuestExecShim.isInstalled()) {
       launch = launch.withGuestEnvironment(const <String>[
         GuestExecShim.preloadEntry,
