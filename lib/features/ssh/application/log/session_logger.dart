@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'ansi.dart';
+import 'command_line_model.dart';
 import 'log_record.dart';
+import 'terminal_screen_text.dart';
 
 typedef LogSink = void Function(LogChannel channel, LogRecord record);
 
@@ -34,6 +36,12 @@ String withoutEcho(String text, String command) {
 /// While keystrokes are coming in ([feedInput]) the output is the shell echoing
 /// them, so it is held back until Enter (or [typingHold] without a key) instead
 /// of being cut into pieces every second.
+///
+/// The command of a keystroke session is what the shell executes: the keys are
+/// followed through a [CommandLineModel] (cursor moves, inserts, deletes, kill
+/// and yank, paste). When a key the model cannot follow was used (history,
+/// completion), the command is read off the screen line instead, and when that
+/// is not possible either the record says it may be inexact.
 class SessionLogger {
   SessionLogger({
     required this.sessionId,
@@ -50,10 +58,19 @@ class SessionLogger {
   final Duration typingHold;
 
   final StringBuffer _out = StringBuffer();
-  final StringBuffer _typed = StringBuffer();
+  final CommandLineModel _model = CommandLineModel();
   Timer? _timer;
   bool _expectSecret = false;
   bool _typing = false;
+
+  /// The shell prompt as it was when the current line was started, and the
+  /// screen text before the held-back output (the prompt, when it had already
+  /// been logged). Both are unknown (null / empty) when they cannot be trusted.
+  String? _promptLine;
+  String _screenBase = '';
+
+  /// Last screen line of the most recently logged output.
+  String _lastScreenLine = '';
 
   /// True while the terminal is showing a password prompt: the next typed
   /// line is recorded as hidden. Call [flushOutput] first for a fresh answer.
@@ -83,12 +100,24 @@ class SessionLogger {
     );
   }
 
-  /// A finished command line.
-  void input(String line, {String actor = 'human'}) {
+  /// A finished command line. [keys] are the editing keys used on it (shown in
+  /// the detail); [approximate] says the text could not be confirmed.
+  void input(
+    String line, {
+    String actor = 'human',
+    String? keys,
+    bool approximate = false,
+  }) {
     flushOutput(echoOf: line);
     _typing = false;
+    _lastScreenLine = '';
     final hidden = _expectSecret;
     _expectSecret = false;
+    final notes = <String>[];
+    if (keys != null && keys.isNotEmpty) notes.add('按键: $keys');
+    if (approximate) {
+      notes.add('用过历史或补全，屏幕上也无法还原，这条命令可能与实际执行的不同');
+    }
     _emit(
       LogRecord.now(
         k: 'cmd',
@@ -96,60 +125,85 @@ class SessionLogger {
         sid: sessionId,
         a: actor,
         i: 0,
+        d: hidden || notes.isEmpty ? null : notes.join('\n'),
       ),
     );
   }
 
-  /// Raw keystrokes (SSH sessions only see these): collects them into lines.
-  void feedInput(String data, {String actor = 'human'}) {
-    if (data.isEmpty) return;
-    _typing = true;
+  void _holdOutputWhileTyping() {
     _timer?.cancel();
     _timer = _out.isEmpty ? null : Timer(typingHold, _flushAfterTyping);
-    final runes = data.runes.toList();
-    var i = 0;
-    while (i < runes.length) {
-      final rune = runes[i];
-      i++;
-      if (rune == 0x1b) {
-        if (i < runes.length && (runes[i] == 0x5b || runes[i] == 0x4f)) {
-          i++;
-          while (i < runes.length && !(runes[i] >= 0x40 && runes[i] <= 0x7e)) {
-            i++;
-          }
-          i++;
-        } else {
-          i++;
-        }
-        continue;
+  }
+
+  void _rememberPrompt() {
+    if (_out.isEmpty) {
+      _screenBase = _lastScreenLine;
+      _promptLine = _lastScreenLine.isEmpty ? null : _lastScreenLine;
+    } else {
+      _screenBase = '';
+      final shown = renderScreenLines(_out.toString()).last;
+      _promptLine = shown.isEmpty ? null : shown;
+    }
+  }
+
+  /// The command as the screen shows it: what follows the prompt on the last
+  /// line. Null when the prompt is unknown or does not match.
+  String? _commandFromScreen() {
+    final prompt = _promptLine;
+    if (prompt == null || _out.isEmpty) return null;
+    final last = renderScreenLines('$_screenBase${_out.toString()}').last;
+    if (!last.startsWith(prompt)) return null;
+    final rest = last.substring(prompt.length).trim();
+    return rest.isEmpty ? null : rest;
+  }
+
+  bool _peekSecret() {
+    if (_out.isEmpty) return false;
+    final text = plainText(_out.toString());
+    final tail = text.length > 160 ? text.substring(text.length - 160) : text;
+    return _secretPrompt.hasMatch(tail);
+  }
+
+  void _enter(LineEvent e, String actor) {
+    final secret = _expectSecret || _peekSecret();
+    var command = e.text;
+    var approximate = false;
+    if (!secret && e.uncertain) {
+      final shown = _commandFromScreen();
+      if (shown != null) {
+        command = shown;
+      } else {
+        approximate = true;
       }
-      if (rune == 0x0d || rune == 0x0a) {
-        if (rune == 0x0d && i < runes.length && runes[i] == 0x0a) i++;
-        final line = _typed.toString();
-        _typed.clear();
-        if (line.trim().isNotEmpty || _expectSecret) {
-          input(line, actor: actor);
-        } else {
-          // An empty Enter: nothing to pair the output with, so it goes back to
-          // the normal schedule.
-          _typing = false;
-          _timer?.cancel();
-          _timer = _out.isEmpty ? null : Timer(flushDelay, flushOutput);
-        }
-      } else if (rune == 0x7f || rune == 0x08) {
-        final text = _typed.toString();
-        if (text.isNotEmpty) {
-          final chars = text.runes.toList()..removeLast();
-          _typed
-            ..clear()
-            ..write(String.fromCharCodes(chars));
-        }
-      } else if (rune == 0x03) {
-        _typed.clear();
+    }
+    if (command.trim().isEmpty && !secret) {
+      // An empty Enter: nothing to pair the output with, so it goes back to the
+      // normal schedule.
+      _typing = false;
+      _timer?.cancel();
+      _timer = _out.isEmpty ? null : Timer(flushDelay, flushOutput);
+      return;
+    }
+    input(command, actor: actor, keys: e.keys, approximate: approximate);
+  }
+
+  /// Raw keystrokes (SSH and PTY sessions only see these): follows them through
+  /// the line editor model and logs each finished line.
+  void feedInput(String data, {String actor = 'human'}) {
+    if (data.isEmpty) return;
+    if (!_typing && _model.isFresh) _rememberPrompt();
+    _typing = true;
+    _holdOutputWhileTyping();
+    for (final e in _model.feed(data)) {
+      if (e.kind == LineEventKind.interrupt) {
         event('cmd', '^C', actor: actor);
-      } else if (rune >= 0x20) {
-        _typed.writeCharCode(rune);
+      } else {
+        _enter(e, actor);
       }
+    }
+    if (!_typing && !_model.isFresh) {
+      _typing = true;
+      _holdOutputWhileTyping();
     }
   }
 
@@ -183,8 +237,13 @@ class SessionLogger {
     _timer?.cancel();
     _timer = null;
     if (_out.isEmpty) return;
+    // Output logged in the middle of a line being typed: the screen line can no
+    // longer be rebuilt from what is held back.
+    if (echoOf == null && _typing) _promptLine = null;
     final raw = _out.toString();
     _out.clear();
+    final screen = renderScreenLines(raw);
+    if (screen.isNotEmpty) _lastScreenLine = screen.last;
     var text = plainText(raw);
     final tail = text.length > 160 ? text.substring(text.length - 160) : text;
     final secretPrompt = _secretPrompt.hasMatch(tail);
