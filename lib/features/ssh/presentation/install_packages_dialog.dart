@@ -56,7 +56,7 @@ class _InstallPackagesDialogState extends State<_InstallPackagesDialog> {
               hintText: 'gcc  libffi-dev',
               errorText: _invalid
                   ? t(
-                      '只能写小写字母、数字和 . + -，用空格分隔，最多 ${kMaxPackagesPerInstall} 个',
+                      '只能写小写字母、数字和 . + -，用空格分隔，最多 $kMaxPackagesPerInstall 个',
                       'Lowercase letters, digits and . + - only, separated by spaces, at most $kMaxPackagesPerInstall',
                     )
                   : null,
