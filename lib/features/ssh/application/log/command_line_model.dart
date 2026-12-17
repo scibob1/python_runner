@@ -144,7 +144,7 @@ class CommandLineModel {
     _cursor++;
   }
 
-  void _csi(String params, int fin, void Function(LineEvent) emit) {
+  void _csi(String params, int fin) {
     final nums = params.split(';');
     final first = int.tryParse(nums.first) ?? 0;
     final mod = nums.length > 1 ? (int.tryParse(nums[1]) ?? 1) : 1;
@@ -240,7 +240,7 @@ class CommandLineModel {
         if (c == 0x0d) {
           if (i < r.length && r[i] == 0x0a) i++;
           _insert(0x0a);
-        } else if (c >= 0x20 && c != 0x7f || c == 0x09 || c == 0x0a) {
+        } else if ((c >= 0x20 && c != 0x7f) || c == 0x09 || c == 0x0a) {
           _insert(c);
         }
         continue;
@@ -268,7 +268,7 @@ class CommandLineModel {
           final params = String.fromCharCodes(r.sublist(i + 1, paramEnd));
           final fin = r[j];
           i = j + 1;
-          _csi(params, fin, events.add);
+          _csi(params, fin);
         } else if (n == 0x4f) {
           if (i + 1 >= r.length) {
             _carry = r.sublist(start);
