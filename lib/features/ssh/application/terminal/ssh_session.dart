@@ -15,6 +15,10 @@ import 'terminal_session.dart';
 /// and the remote shell redraws its prompt for every size it is told.
 const Duration kSshResizeDebounce = Duration(milliseconds: 300);
 
+/// After the app was away this long the connection is checked when it comes
+/// back (the system freezes the app a few seconds after it leaves the screen).
+const Duration kProbeAfterAway = Duration(seconds: 5);
+
 /// A script that is uploaded and run instead of opening a login shell.
 class SshRemoteTask {
   const SshRemoteTask({required this.fileName, required this.content});
@@ -45,6 +49,7 @@ class SshSession extends TerminalSession {
   DateTime? _connectedAt;
   bool _hasConnected = false;
   int _autoReconnectEpisode = -1;
+  bool _reconnectWhenBack = false;
 
   Future<void> _teardown() async {
     terminal.onOutput = null;
@@ -66,6 +71,7 @@ class SshSession extends TerminalSession {
   @override
   Future<void> start() async {
     final generation = ++_generation;
+    _reconnectWhenBack = false;
     setStatus(TerminalSessionStatus.connecting);
     await _teardown();
     if (generation != _generation) return;
@@ -235,22 +241,65 @@ class SshSession extends TerminalSession {
           '${seconds == null ? '' : ' after ${seconds}s'}',
     );
     setStatus(TerminalSessionStatus.closed, 'ended');
-    // The system freezes the app a few seconds after it goes to the
-    // background, and the server drops the silent connection meanwhile. Reconnect
-    // once per time away; a session that ends while the app is in use stays
-    // ended (the person typed `exit`, or the server refused).
-    if (task == null &&
-        droppedWhileAway &&
-        _autoReconnectEpisode != backgroundEpisode) {
+    if (task != null || !droppedWhileAway) return;
+    // Lost while the app was away. Reconnecting while it is still in the
+    // background does not work (the system freezes it again), so that waits
+    // for the app to come back; once per time away.
+    if (inBackground) {
+      _reconnectWhenBack = true;
+    } else if (_autoReconnectEpisode != backgroundEpisode) {
       _autoReconnectEpisode = backgroundEpisode;
-      info(
-        tr(
-          '[应用在后台时连接断开，正在自动重连…]',
-          '[The connection dropped while the app was away, reconnecting…]',
-        ),
-      );
-      logger.event('session', 'auto reconnect', detail: 'dropped while away');
-      unawaited(start());
+      _reconnect('ended while the app was away');
+    }
+  }
+
+  void _reconnect(String reason) {
+    info(
+      tr(
+        '[连接已失效，正在重新连接…]',
+        '[The connection is gone, reconnecting…]',
+      ),
+    );
+    logger.event('session', 'reconnect', detail: reason);
+    unawaited(start());
+  }
+
+  /// The app is in front again after [away]. A connection that ended meanwhile
+  /// is replaced; one that still looks open is asked whether it is alive, since
+  /// a connection that went silent while the app was frozen never reports that
+  /// it is gone.
+  @override
+  Future<void> onForeground(Duration away) async {
+    if (task != null) return;
+    try {
+      if (_reconnectWhenBack) {
+        _autoReconnectEpisode = backgroundEpisode;
+        _reconnect('ended while the app was in the background');
+        return;
+      }
+      if (status != TerminalSessionStatus.running || away < kProbeAfterAway) {
+        return;
+      }
+      final connection = _connection;
+      if (connection == null) return;
+      final generation = _generation;
+      final alive = await connection.isAlive();
+      // Something else (a manual restart, the connection ending) got there first.
+      if (generation != _generation || status != TerminalSessionStatus.running) {
+        return;
+      }
+      if (alive) {
+        logger.event(
+          'session',
+          'connection checked',
+          detail: 'alive after ${away.inSeconds}s away',
+        );
+        return;
+      }
+      _autoReconnectEpisode = backgroundEpisode;
+      _reconnect('no answer after ${away.inSeconds}s away');
+    } catch (e) {
+      logger.event('session', 'connection check failed', detail: '$e');
     }
   }
 

@@ -132,6 +132,21 @@ class SshConnection {
     return client;
   }
 
+  /// Asks the server for an answer to a keep-alive request. False when the
+  /// connection is closed or the server does not answer within [timeout]: a
+  /// connection that went silent while the app was frozen looks open but
+  /// never answers, and the library's own keep-alive does not notice it.
+  Future<bool> isAlive({Duration timeout = const Duration(seconds: 6)}) async {
+    final client = _client;
+    if (client == null) return false;
+    try {
+      await client.ping().timeout(timeout);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<SSHSession> openShell(int cols, int rows) {
     return _ready.shell(
       pty: SSHPtyConfig(type: 'xterm-256color', width: cols, height: rows),
