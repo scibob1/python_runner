@@ -9,8 +9,9 @@ enum TerminalMode {
   pty,
 }
 
-/// How the Debian PTY shell shows a command that is longer than the screen.
-enum DebianPtyDisplay {
+/// How a PTY shell (the Debian terminal and the local shell) shows a command
+/// that is longer than the screen.
+enum PtyLineDisplay {
   /// The command wraps over several rows and is shown in full. Rotating the
   /// screen can leave blank rows or stop deletion at a row start, because the
   /// terminal re-flows the rows while bash redraws them.
@@ -27,13 +28,16 @@ enum DebianPtyDisplay {
 /// uses the PTY only with the one-line choice, where its full commands are
 /// printed after Enter; with "wrap" it opens as a classic session, which wraps
 /// and shows every command in full.
-bool localUsesPty(TerminalMode mode, DebianPtyDisplay display) =>
-    mode == TerminalMode.pty && display == DebianPtyDisplay.scroll;
+bool localUsesPty(TerminalMode mode, PtyLineDisplay display) =>
+    mode == TerminalMode.pty && display == PtyLineDisplay.scroll;
 
 class TerminalModePrefs {
   const TerminalModePrefs._();
 
   static const String key = 'terminal_mode';
+
+  /// The stored key keeps its old name so that the setting survives the rename
+  /// of [PtyLineDisplay].
   static const String displayKey = 'debian_pty_display';
 
   static Future<TerminalMode> load() async {
@@ -41,18 +45,22 @@ class TerminalModePrefs {
     return prefs.getString(key) == 'pty' ? TerminalMode.pty : TerminalMode.classic;
   }
 
-  static Future<DebianPtyDisplay> loadDebianDisplay() async {
+  static Future<PtyLineDisplay> loadLineDisplay() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(displayKey) == 'scroll'
-        ? DebianPtyDisplay.scroll
-        : DebianPtyDisplay.wrap;
+        ? PtyLineDisplay.scroll
+        : PtyLineDisplay.wrap;
   }
 
-  static Future<void> saveDebianDisplay(DebianPtyDisplay display) async {
+  /// The old name of [loadLineDisplay], still used by two pages that have not
+  /// been touched since the rename.
+  static Future<PtyLineDisplay> loadDebianDisplay() => loadLineDisplay();
+
+  static Future<void> saveLineDisplay(PtyLineDisplay display) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       displayKey,
-      display == DebianPtyDisplay.scroll ? 'scroll' : 'wrap',
+      display == PtyLineDisplay.scroll ? 'scroll' : 'wrap',
     );
   }
 

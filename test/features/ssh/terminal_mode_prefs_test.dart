@@ -10,25 +10,26 @@ void main() {
     expect(await TerminalModePrefs.load(), TerminalMode.classic);
   });
 
-  test('long Debian PTY commands wrap by default and the choice is kept',
-      () async {
-    expect(await TerminalModePrefs.loadDebianDisplay(), DebianPtyDisplay.wrap);
-    await TerminalModePrefs.saveDebianDisplay(DebianPtyDisplay.scroll);
-    expect(
-      await TerminalModePrefs.loadDebianDisplay(),
-      DebianPtyDisplay.scroll,
-    );
+  test('long PTY commands wrap by default and the choice is kept', () async {
+    expect(await TerminalModePrefs.loadLineDisplay(), PtyLineDisplay.wrap);
+    await TerminalModePrefs.saveLineDisplay(PtyLineDisplay.scroll);
+    expect(await TerminalModePrefs.loadLineDisplay(), PtyLineDisplay.scroll);
+  });
+
+  test('a choice stored before the rename is still read', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'debian_pty_display': 'scroll',
+    });
+    expect(await TerminalModePrefs.loadLineDisplay(), PtyLineDisplay.scroll);
+    expect(await TerminalModePrefs.loadDebianDisplay(), PtyLineDisplay.scroll);
   });
 
   test('the local shell opens on a PTY only for PTY mode with one-line display',
       () {
-    expect(
-      localUsesPty(TerminalMode.pty, DebianPtyDisplay.scroll),
-      isTrue,
-    );
-    expect(localUsesPty(TerminalMode.pty, DebianPtyDisplay.wrap), isFalse);
-    expect(localUsesPty(TerminalMode.classic, DebianPtyDisplay.scroll), isFalse);
-    expect(localUsesPty(TerminalMode.classic, DebianPtyDisplay.wrap), isFalse);
+    expect(localUsesPty(TerminalMode.pty, PtyLineDisplay.scroll), isTrue);
+    expect(localUsesPty(TerminalMode.pty, PtyLineDisplay.wrap), isFalse);
+    expect(localUsesPty(TerminalMode.classic, PtyLineDisplay.scroll), isFalse);
+    expect(localUsesPty(TerminalMode.classic, PtyLineDisplay.wrap), isFalse);
   });
 
   test('the chosen mode is remembered', () async {

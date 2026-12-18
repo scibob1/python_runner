@@ -36,14 +36,14 @@ typedef PtyLauncher = Future<PtyLaunch> Function();
 /// The Debian guest shell (proot) on a PTY, with the shell's own line editor.
 Future<PtyLaunch> debianPtyLaunch(DebianShellBridge bridge) async {
   final launch = await bridge.prepare();
-  final display = await TerminalModePrefs.loadDebianDisplay();
+  final display = await TerminalModePrefs.loadLineDisplay();
   return PtyLaunch(
     executable: launch.executable,
     arguments: ptyShellArguments(
       launch.arguments,
       shell: launch.shell,
       guestEnvironment: ptyGuestEnvironment(
-        scroll: display == DebianPtyDisplay.scroll,
+        scroll: display == PtyLineDisplay.scroll,
       ),
     ),
     environment: PtyEnvironment.replace(launch.environment),
@@ -60,14 +60,14 @@ Future<PtyLaunch> localPtyLaunch() async {
   final custom = await LocalShellPrefs.loadStartDir();
   if (custom != null && Directory(custom).existsSync()) dir = custom;
   final shell = File('/system/bin/sh').existsSync() ? '/system/bin/sh' : 'sh';
-  final display = await TerminalModePrefs.loadDebianDisplay();
+  final display = await TerminalModePrefs.loadLineDisplay();
   // Kept in the app's private directory, not in the start directory.
   var rcPath = '';
   try {
     final rc = File('${support.path}/pty/mkshrc');
     await rc.parent.create(recursive: true);
     await rc.writeAsString(
-      mkshInteractiveRc(echoCommands: display == DebianPtyDisplay.scroll),
+      mkshInteractiveRc(echoCommands: display == PtyLineDisplay.scroll),
     );
     rcPath = rc.path;
   } catch (_) {
