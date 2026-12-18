@@ -25,4 +25,51 @@ void main() {
   test('the prompt keeps its trailing space', () {
     expect(renderScreenLines('out\r\nme@h:~\$ ').last, 'me@h:~\$ ');
   });
+
+  group('wrapping', () {
+    test('a long line wrapped with space and carriage return stays one line', () {
+      // What readline sends when the text reaches the right edge.
+      expect(
+        renderScreenLines('\$ abcdefgh \rijkl', columns: 10),
+        ['\$ abcdefghijkl'],
+      );
+    });
+
+    test('without a width nothing wraps', () {
+      expect(renderScreenLines('\$ abcdefgh \rijkl'), ['ijkl fgh ']);
+    });
+
+    test('a real new line is not joined', () {
+      expect(
+        renderScreenLines('abcdefghij\r\nk', columns: 10),
+        ['abcdefghij', 'k'],
+      );
+    });
+
+    test('text that runs past the edge continues on the next row', () {
+      expect(renderScreenLines('abcdefghijkl', columns: 10), ['abcdefghijkl']);
+    });
+  });
+
+  group('terminalText', () {
+    test('output without cursor tricks is plain text', () {
+      expect(terminalText('\x1b[31mred\x1b[0m\r\nok\r\n'), 'red\nok\n');
+    });
+
+    test('a rewritten line is what the screen shows', () {
+      expect(terminalText('abc\rX'), 'Xbc');
+      expect(terminalText('50%\r100%\r\ndone\r\n'), '100%\ndone\n');
+    });
+
+    test('a wrapped echo is one line', () {
+      expect(
+        terminalText('\$ abcdefgh \rijkl\r\nout\r\n', columns: 10),
+        '\$ abcdefghijkl\nout\n',
+      );
+    });
+
+    test('redraw-only output is empty', () {
+      expect(terminalText('\x1b[D\x08\x08').trim(), isEmpty);
+    });
+  });
 }

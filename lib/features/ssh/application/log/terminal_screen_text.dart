@@ -1,20 +1,47 @@
-/// A tiny line renderer for terminal output: what one screen line looks like
-/// after the cursor moves and edits a shell's line editor sends are applied
-/// (`\b`, `\r`, and the CSI forms C, D, G, K, P, @ and X). Everything else
-/// (colors, titles, vertical moves, screen clears) is ignored.
+/// A tiny screen renderer for terminal output: what the lines look like after
+/// the cursor moves and edits a shell's line editor sends are applied (`\b`,
+/// `\r`, automatic wrapping at the window width, and the CSI forms C, D, G, K,
+/// P, @ and X). Everything else (colors, titles, vertical moves, screen
+/// clears) is ignored.
 ///
-/// Unlike a real terminal it has no width: lines never wrap. It exists to
-/// recover the command line a shell shows, for the terminal log.
+/// It recovers the command line a shell shows, and the plain text of output
+/// that rewrites itself, for the terminal log.
 library;
 
-List<String> renderScreenLines(String raw) {
-  final lines = <List<int>>[<int>[]];
+import 'ansi.dart';
+
+/// Output that needs the renderer: a carriage return that is not part of a
+/// line end, a backspace, or a cursor / erase / insert / delete sequence.
+final RegExp _needsScreen = RegExp(r'\r(?!\n)|\x08|\x1b\[[0-9;?]*[CDGKP@X]');
+
+/// The text of [raw] for the log. Output without cursor tricks is just stripped
+/// of its control sequences ([plainText]); anything else is rendered as a
+/// screen of [columns] columns (0 means no wrapping) and the wrapped rows are
+/// joined into the lines the shell meant.
+String terminalText(String raw, {int columns = 0}) {
+  if (!_needsScreen.hasMatch(raw)) return plainText(raw);
+  return renderScreenLines(raw, columns: columns)
+      .map((line) => line.trimRight())
+      .join('\n');
+}
+
+/// The lines [raw] leaves on a screen that is [columns] wide (0: unlimited).
+/// A row that continues the one above because the text ran past the right edge
+/// is joined to it, so a long command is one line.
+List<String> renderScreenLines(String raw, {int columns = 0}) {
+  final rows = <List<int>>[<int>[]];
+  final wrapped = <bool>[false];
   var col = 0;
   final r = raw.runes.toList();
   var i = 0;
 
   void put(int ch) {
-    final line = lines.last;
+    if (columns > 0 && col >= columns) {
+      rows.add(<int>[]);
+      wrapped.add(true);
+      col = 0;
+    }
+    final line = rows.last;
     while (line.length < col) {
       line.add(0x20);
     }
@@ -24,6 +51,10 @@ List<String> renderScreenLines(String raw) {
       line.add(ch);
     }
     col++;
+  }
+
+  void clampColumn() {
+    if (columns > 0 && col > columns - 1) col = columns - 1;
   }
 
   while (i < r.length) {
@@ -47,13 +78,15 @@ List<String> renderScreenLines(String raw) {
         i = j + 1;
         final first = int.tryParse(params.split(';').first) ?? 0;
         final count = first > 0 ? first : 1;
-        final line = lines.last;
+        final line = rows.last;
         if (fin == 0x43) {
           col += count;
+          clampColumn();
         } else if (fin == 0x44) {
           col = col - count < 0 ? 0 : col - count;
         } else if (fin == 0x47) {
           col = count - 1;
+          clampColumn();
         } else if (fin == 0x4b) {
           if (first == 0) {
             if (col < line.length) line.removeRange(col, line.length);
@@ -103,17 +136,24 @@ List<String> renderScreenLines(String raw) {
     if (c == 0x0d) {
       col = 0;
     } else if (c == 0x0a) {
-      lines.add(<int>[]);
+      rows.add(<int>[]);
+      wrapped.add(false);
       col = 0;
     } else if (c == 0x08) {
       if (col > 0) col--;
-    } else if (c == 0x09) {
-      do {
-        put(0x20);
-      } while (col % 8 != 0);
-    } else if (c >= 0x20 && c != 0x7f) {
+    } else if (c == 0x09 || (c >= 0x20 && c != 0x7f)) {
       put(c);
     }
   }
-  return lines.map(String.fromCharCodes).toList();
+
+  final lines = <String>[];
+  for (var k = 0; k < rows.length; k++) {
+    final text = String.fromCharCodes(rows[k]);
+    if (wrapped[k] && lines.isNotEmpty) {
+      lines[lines.length - 1] = lines.last + text;
+    } else {
+      lines.add(text);
+    }
+  }
+  return lines;
 }
