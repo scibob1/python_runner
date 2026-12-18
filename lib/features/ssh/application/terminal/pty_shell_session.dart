@@ -23,15 +23,25 @@ class PtyShellSession extends TerminalSession {
   final PtyLauncher _launcher;
   final Future<void> Function(String tempDir)? _release;
 
+  /// Called when the PTY could not be opened the first time, with the reason.
+  /// The session manager uses it to open a classic session instead.
+  void Function(String reason)? onStartFailed;
+
   PtySession? _pty;
   StreamSubscription<String>? _outSub;
   int _generation = 0;
   String _tempDir = '';
+  bool _hasRun = false;
 
   PtySize _currentSize() => PtySize(
     columns: terminal.viewWidth.clamp(1, 32767).toInt(),
     rows: terminal.viewHeight.clamp(1, 32767).toInt(),
   );
+
+  void _reportStartFailure(String reason) {
+    if (_hasRun) return;
+    onStartFailed?.call(reason);
+  }
 
   @override
   Future<void> start() async {
@@ -49,6 +59,7 @@ class PtyShellSession extends TerminalSession {
       error(tr('无法启动终端：$e', 'Cannot start the terminal: $e'));
       logger.event('session', 'failed to prepare: $e');
       setStatus(TerminalSessionStatus.failed, '$e');
+      _reportStartFailure('$e');
       return;
     }
     if (generation != _generation) {
@@ -75,6 +86,7 @@ class PtyShellSession extends TerminalSession {
         return;
       }
       _pty = pty;
+      _hasRun = true;
       _outSub = pty.utf8Output().listen(emit);
       terminal.onOutput = (data) => _write(filter.apply(data), 'human');
       terminal.onResize = (width, height, pixelWidth, pixelHeight) {
@@ -117,6 +129,7 @@ class PtyShellSession extends TerminalSession {
       );
       setStatus(TerminalSessionStatus.failed, reason);
       unawaited(_releaseTemp(_takeTempDir()));
+      _reportStartFailure(reason);
     }
   }
 

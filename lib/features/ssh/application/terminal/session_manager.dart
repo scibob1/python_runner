@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../domain/ssh_profile.dart';
@@ -8,6 +10,7 @@ import 'pty_launchers.dart';
 import 'pty_shell_session.dart';
 import 'ssh_session.dart';
 import 'terminal_lifecycle_log.dart';
+import 'terminal_locale.dart';
 import 'terminal_session.dart';
 
 /// All open terminal sessions. They keep running while no terminal page is
@@ -63,34 +66,62 @@ class TerminalSessionManager extends ChangeNotifier {
     return _add(DebianShellSession(id: 'debian-$n', title: 'Debian $n'));
   }
 
-  /// Experimental: the Debian guest shell on a real PTY.
+  /// The Debian guest shell on a real PTY. When the PTY cannot be opened the
+  /// session is replaced by a classic one (see [_fallBackToClassic]).
   PtyShellSession createPtyDebian() {
     _makeRoom();
     final n = ++_counter;
     const bridge = DebianShellBridge();
-    return _add(
-      PtyShellSession(
-        id: 'pty-debian-$n',
-        title: 'Debian PTY $n',
-        kind: 'debian-pty',
-        launcher: () => debianPtyLaunch(bridge),
-        release: bridge.release,
-      ),
+    final session = PtyShellSession(
+      id: 'pty-debian-$n',
+      title: 'Debian PTY $n',
+      kind: 'debian-pty',
+      launcher: () => debianPtyLaunch(bridge),
+      release: bridge.release,
     );
+    session.onStartFailed = (reason) => _fallBackToClassic(session, reason);
+    return _add(session);
   }
 
-  /// Experimental: Android's own sh on a real PTY.
+  /// Android's own sh on a real PTY, with the same fallback.
   PtyShellSession createPtyLocal() {
     _makeRoom();
     final n = ++_counter;
-    return _add(
-      PtyShellSession(
-        id: 'pty-local-$n',
-        title: 'Shell PTY $n',
-        kind: 'local-pty',
-        launcher: localPtyLaunch,
+    final session = PtyShellSession(
+      id: 'pty-local-$n',
+      title: 'Shell PTY $n',
+      kind: 'local-pty',
+      launcher: localPtyLaunch,
+    );
+    session.onStartFailed = (reason) => _fallBackToClassic(session, reason);
+    return _add(session);
+  }
+
+  /// A PTY that could not be opened is replaced by the classic session of the
+  /// same kind, which needs no pseudo terminal, with a note on its screen.
+  void _fallBackToClassic(PtyShellSession failed, String reason) {
+    if (!_sessions.remove(failed)) return;
+    failed.removeListener(notifyListeners);
+    unawaited(failed.close().whenComplete(failed.dispose));
+    final n = ++_counter;
+    final TerminalSession replacement = failed.kind == 'debian-pty'
+        ? DebianShellSession(id: 'debian-$n', title: 'Debian $n')
+        : LocalShellSession(id: 'local-$n', title: 'Shell $n');
+    replacement.info(
+      tr(
+        'PTY 模式无法启动（$reason），已改用传统模式。',
+        'The PTY mode could not start ($reason); using the classic mode instead.',
       ),
     );
+    replacement.logger.event(
+      'session',
+      'PTY could not start, using the classic mode',
+      detail: reason,
+    );
+    replacement.addListener(notifyListeners);
+    _sessions.add(replacement);
+    unawaited(replacement.start());
+    notifyListeners();
   }
 
   SshSession createSsh(SshProfile profile, {SshRemoteTask? task}) {
