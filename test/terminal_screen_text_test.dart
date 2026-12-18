@@ -35,8 +35,8 @@ void main() {
       );
     });
 
-    test('without a width nothing wraps', () {
-      expect(renderScreenLines('\$ abcdefgh \rijkl'), ['ijkl fgh ']);
+    test('without a width the carriage return overwrites the start', () {
+      expect(renderScreenLines('\$ abcdefgh \rijkl'), ['ijklcdefgh ']);
     });
 
     test('a real new line is not joined', () {

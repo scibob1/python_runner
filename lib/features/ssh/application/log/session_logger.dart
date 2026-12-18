@@ -27,6 +27,26 @@ String withoutEcho(String text, String command) {
   return body.substring(0, lineStart);
 }
 
+/// [text] without its first line when that line is the shell's echo of
+/// [command]: the command alone, or the shell [prompt] followed by it. This is
+/// the echo that arrives after the command was already logged (the keys and
+/// Enter were sent in one piece, as a paste or an AI does). Without a known
+/// prompt the text before the command has to end with a prompt character.
+String withoutLeadingEcho(String text, String command, {String? prompt}) {
+  final typed = command.trim();
+  if (typed.isEmpty) return text;
+  final newline = text.indexOf('\n');
+  final first = (newline < 0 ? text : text.substring(0, newline)).trimRight();
+  if (!first.endsWith(typed)) return text;
+  final before = first.substring(0, first.length - typed.length);
+  final isEcho = before.isEmpty ||
+      (prompt != null && prompt.isNotEmpty
+          ? before == prompt
+          : RegExp(r'[#$%>]\s*$').hasMatch(before));
+  if (!isEcho) return text;
+  return newline < 0 ? '' : text.substring(newline + 1);
+}
+
 /// Writes what happens in one terminal session to the terminal log.
 ///
 /// Output is collected into blocks (about a second or 4000 characters) and
@@ -42,12 +62,16 @@ String withoutEcho(String text, String command) {
 /// and yank, paste). When a key the model cannot follow was used (history,
 /// completion), the command is read off the screen line instead, and when that
 /// is not possible either the record says it may be inexact.
+///
+/// [columns] gives the width of the terminal window: a shell wraps long
+/// lines at that width, and the log needs it to put the rows back together.
 class SessionLogger {
   SessionLogger({
     required this.sessionId,
     required this.sink,
     this.flushDelay = const Duration(seconds: 1),
     this.typingHold = const Duration(seconds: 5),
+    this.columns,
   });
 
   final String sessionId;
@@ -56,6 +80,9 @@ class SessionLogger {
 
   /// How long output stays held back after the last key.
   final Duration typingHold;
+
+  /// Width of the terminal window in columns, if known.
+  final int Function()? columns;
 
   final StringBuffer _out = StringBuffer();
   final CommandLineModel _model = CommandLineModel();
@@ -71,6 +98,13 @@ class SessionLogger {
 
   /// Last screen line of the most recently logged output.
   String _lastScreenLine = '';
+
+  /// The command whose echo has not been seen yet, and the prompt it was typed
+  /// after (see [withoutLeadingEcho]).
+  String? _pendingEcho;
+  String? _pendingEchoPrompt;
+
+  int get _width => columns?.call() ?? 0;
 
   /// True while the terminal is showing a password prompt: the next typed
   /// line is recorded as hidden. Call [flushOutput] first for a fresh answer.
@@ -101,18 +135,22 @@ class SessionLogger {
   }
 
   /// A finished command line. [keys] are the editing keys used on it (shown in
-  /// the detail); [approximate] says the text could not be confirmed.
+  /// the detail); [approximate] says the text could not be confirmed;
+  /// [expectEcho] says the shell will echo the line, possibly after this call.
   void input(
     String line, {
     String actor = 'human',
     String? keys,
     bool approximate = false,
+    bool expectEcho = false,
   }) {
     flushOutput(echoOf: line);
     _typing = false;
     _lastScreenLine = '';
     final hidden = _expectSecret;
     _expectSecret = false;
+    _pendingEcho = !hidden && expectEcho ? line : null;
+    _pendingEchoPrompt = _promptLine;
     final notes = <String>[];
     if (keys != null && keys.isNotEmpty) notes.add('按键: $keys');
     if (approximate) {
@@ -141,7 +179,7 @@ class SessionLogger {
       _promptLine = _lastScreenLine.isEmpty ? null : _lastScreenLine;
     } else {
       _screenBase = '';
-      final shown = renderScreenLines(_out.toString()).last;
+      final shown = renderScreenLines(_out.toString(), columns: _width).last;
       _promptLine = shown.isEmpty ? null : shown;
     }
   }
@@ -151,7 +189,10 @@ class SessionLogger {
   String? _commandFromScreen() {
     final prompt = _promptLine;
     if (prompt == null || _out.isEmpty) return null;
-    final last = renderScreenLines('$_screenBase${_out.toString()}').last;
+    final last = renderScreenLines(
+      '$_screenBase${_out.toString()}',
+      columns: _width,
+    ).last;
     if (!last.startsWith(prompt)) return null;
     final rest = last.substring(prompt.length).trim();
     return rest.isEmpty ? null : rest;
@@ -159,7 +200,7 @@ class SessionLogger {
 
   bool _peekSecret() {
     if (_out.isEmpty) return false;
-    final text = plainText(_out.toString());
+    final text = terminalText(_out.toString(), columns: _width);
     final tail = text.length > 160 ? text.substring(text.length - 160) : text;
     return _secretPrompt.hasMatch(tail);
   }
@@ -184,7 +225,13 @@ class SessionLogger {
       _timer = _out.isEmpty ? null : Timer(flushDelay, flushOutput);
       return;
     }
-    input(command, actor: actor, keys: e.keys, approximate: approximate);
+    input(
+      command,
+      actor: actor,
+      keys: e.keys,
+      approximate: approximate,
+      expectEcho: true,
+    );
   }
 
   /// Raw keystrokes (SSH and PTY sessions only see these): follows them through
@@ -225,9 +272,10 @@ class SessionLogger {
   }
 
   /// Writes the collected output as one record. With [echoOf], the shell's echo
-  /// of that command is left out (see [withoutEcho]). Redraws of the prompt line
-  /// (backspaces, cursor moves) leave no text, so a block of only those is not
-  /// recorded.
+  /// of that command is left out (see [withoutEcho]); without it, the echo of a
+  /// command that was logged before its echo arrived is left out (see
+  /// [withoutLeadingEcho]). Redraws of the prompt line (backspaces, cursor
+  /// moves) leave no text, so a block of only those is not recorded.
   ///
   /// When the line was typed with keys and, after the echo is removed, only one
   /// line is left, that line is the shell redrawing the prompt while the line
@@ -242,13 +290,23 @@ class SessionLogger {
     if (echoOf == null && _typing) _promptLine = null;
     final raw = _out.toString();
     _out.clear();
-    final screen = renderScreenLines(raw);
+    final width = _width;
+    final screen = renderScreenLines(raw, columns: width);
     if (screen.isNotEmpty) _lastScreenLine = screen.last;
-    var text = plainText(raw);
+    var text = terminalText(raw, columns: width);
     final tail = text.length > 160 ? text.substring(text.length - 160) : text;
     final secretPrompt = _secretPrompt.hasMatch(tail);
     if (secretPrompt) _expectSecret = true;
-    if (echoOf != null) text = withoutEcho(text, echoOf);
+    if (echoOf != null) {
+      text = withoutEcho(text, echoOf);
+    } else {
+      final late = _pendingEcho;
+      if (late != null) {
+        text = withoutLeadingEcho(text, late, prompt: _pendingEchoPrompt);
+      }
+      _pendingEcho = null;
+      _pendingEchoPrompt = null;
+    }
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
     final lines = trimmed.split('\n');
