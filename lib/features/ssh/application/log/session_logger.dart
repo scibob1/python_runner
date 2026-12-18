@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'ansi.dart';
 import 'command_line_model.dart';
 import 'log_record.dart';
 import 'terminal_screen_text.dart';
