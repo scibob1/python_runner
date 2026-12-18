@@ -101,6 +101,7 @@ abstract class TerminalSession extends ChangeNotifier {
   }) : _title = title {
     logger = SessionLogger(
       sessionId: id,
+      columns: () => terminal.viewWidth,
       sink: (channel, record) => (logs ?? TerminalLogs.instance).add(
         channel,
         record,
