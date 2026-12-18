@@ -93,10 +93,12 @@ class TerminalLifecycleLog with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final now = DateTime.now();
-    final summary = lifecycleSummary(state, _leftAt, now);
+    final leftAt = _leftAt;
+    final summary = lifecycleSummary(state, leftAt, now);
     _state = state;
     final foreground = state == AppLifecycleState.resumed;
-    for (final session in _sessions()) {
+    final sessions = List<TerminalSession>.of(_sessions());
+    for (final session in sessions) {
       session.noteAppState(foreground: foreground);
     }
     if (foreground) {
@@ -107,5 +109,11 @@ class TerminalLifecycleLog with WidgetsBindingObserver {
       _startTicker(now);
     }
     _log(summary);
+    if (foreground && leftAt != null) {
+      final away = now.difference(leftAt);
+      for (final session in sessions) {
+        unawaited(session.onForeground(away));
+      }
+    }
   }
 }

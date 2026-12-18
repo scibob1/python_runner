@@ -162,6 +162,10 @@ abstract class TerminalSession extends ChangeNotifier {
     return resumed != null && DateTime.now().difference(resumed) < kAwayGrace;
   }
 
+  /// The app is in front again after being away for [away]. Sessions that
+  /// can lose something while the app is frozen check on it here.
+  Future<void> onForeground(Duration away) async {}
+
   @protected
   void setStatus(TerminalSessionStatus value, [String? detail]) {
     _status = value;
