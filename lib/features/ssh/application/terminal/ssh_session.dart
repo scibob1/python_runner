@@ -4,9 +4,12 @@ import 'dart:convert';
 import 'package:dartssh2/dartssh2.dart' show SSHSession;
 
 import '../../domain/ssh_profile.dart';
+import '../log/log_redaction.dart';
 import '../ssh_command_builder.dart';
 import '../ssh_connection.dart';
 import '../ssh_profile_store.dart';
+import 'reconnect_backoff.dart';
+import 'ssh_log_safety.dart';
 import 'terminal_locale.dart';
 import 'terminal_session.dart';
 
@@ -19,6 +22,20 @@ const Duration kSshResizeDebounce = Duration(milliseconds: 300);
 /// back (the system freezes the app a few seconds after it leaves the screen).
 const Duration kProbeAfterAway = Duration(seconds: 5);
 
+/// While a tmux session is open and the app is in front, the server is asked
+/// every [kWatchdogInterval] whether it is still there. A connection that went
+/// silent (a dead mobile network, a NAT that forgot it) never reports an error
+/// by itself and would otherwise look open until the system gives up on the
+/// socket, which takes many minutes. [kProbeFailuresToDrop] answers in a row
+/// missing, each waited for [kProbeTimeout], count as a lost connection.
+const Duration kWatchdogInterval = Duration(seconds: 20);
+const Duration kProbeTimeout = Duration(seconds: 8);
+const int kProbeFailuresToDrop = 2;
+
+/// A connection that has lasted this long counts as stable: the reconnect
+/// delays start from the beginning again.
+const Duration kStableAfter = Duration(seconds: 30);
+
 /// A script that is uploaded and run instead of opening a login shell.
 class SshRemoteTask {
   const SshRemoteTask({required this.fileName, required this.content});
@@ -28,34 +45,77 @@ class SshRemoteTask {
 }
 
 /// A shell (or a remote script run) on an SSH host.
+///
+/// With [SshProfile.useTmux] the shell runs inside a tmux session on the
+/// server. A lost connection then only detaches tmux: what runs in it keeps
+/// running, and the reconnect attaches to the same session again. The session
+/// is reconnected automatically (with growing, randomised delays) when the
+/// connection was lost while the app was away or broke with an error, and
+/// never when the user or the server ended the shell on purpose.
+///
+/// What is written to the log about the connection is the user name only; the
+/// server's name and address, the port and everything about the login stay on
+/// the screen (see [redactConnectionDetails] and [safeErrorKind]).
 class SshSession extends TerminalSession {
-  SshSession({required super.id, required this.profile, this.task})
-      : super(
+  SshSession({
+    required super.id,
+    required this.profile,
+    this.task,
+    this.tmuxSlot = 1,
+  }) : super(
           kind: 'ssh',
           title: task == null
               ? profile.name
               : '${profile.name} · ${task.fileName}',
-        );
+        ) {
+    logger.redact = (text) => redactConnectionDetails(text, host: profile.host);
+  }
 
   final SshProfile profile;
   final SshRemoteTask? task;
+
+  /// Which tab of this host this is (1 for the first one open): further tabs
+  /// use their own tmux session so that they do not take each other over.
+  final int tmuxSlot;
+
+  final ReconnectBackoff _backoff = ReconnectBackoff();
 
   SshConnection? _connection;
   SSHSession? _session;
   StreamSubscription<String>? _outSub;
   StreamSubscription<String>? _errSub;
   Timer? _resizeTimer;
+  Timer? _retryTimer;
+  Timer? _watchdog;
+  Timer? _stableTimer;
   int _generation = 0;
   DateTime? _connectedAt;
   bool _hasConnected = false;
   int _autoReconnectEpisode = -1;
   bool _reconnectWhenBack = false;
+  bool _recovering = false;
+  bool _autoAttempt = false;
+  bool _probing = false;
+  int _probeFailures = 0;
+
+  bool get _tmux => task == null && profile.useTmux;
+
+  /// The tmux session this tab uses on the server.
+  String get tmuxSessionName => tmuxSessionFor(profile.tmuxSession, tmuxSlot);
+
+  /// Whether this tab still counts as using its tmux session: it is open, or
+  /// it is waiting to reconnect.
+  bool get holdsSlot => isAlive || _recovering;
 
   Future<void> _teardown() async {
     terminal.onOutput = null;
     terminal.onResize = null;
     _resizeTimer?.cancel();
     _resizeTimer = null;
+    _watchdog?.cancel();
+    _watchdog = null;
+    _stableTimer?.cancel();
+    _stableTimer = null;
     final out = _outSub;
     final err = _errSub;
     _outSub = null;
@@ -71,28 +131,44 @@ class SshSession extends TerminalSession {
   @override
   Future<void> start() async {
     final generation = ++_generation;
+    final automatic = _autoAttempt;
+    _autoAttempt = false;
+    _retryTimer?.cancel();
+    _retryTimer = null;
     _reconnectWhenBack = false;
     setStatus(TerminalSessionStatus.connecting);
     await _teardown();
     if (generation != _generation) return;
 
+    // The screen may name the server; the log only says who connects.
     info(
       tr(
         '正在连接 ${profile.endpoint} …',
         'Connecting to ${profile.endpoint} …',
       ),
+      log: false,
+    );
+    logger.event(
+      'session',
+      automatic ? 'reconnecting' : 'connecting',
+      detail: 'user ${profile.username}',
     );
     final connection = SshConnection(profile);
     try {
       final secrets = await SshProfileStore.instance.loadSecrets(profile.id);
       _connection = connection;
+      // An automatic attempt never asks anything: a prompt that nobody is
+      // there to answer, a host key nobody confirmed and a password that the
+      // server refused must not be retried on their own.
       await connection.connect(
         secrets: secrets,
-        askPassword: () async => host?.askSecret(tr('输入密码', 'Password')),
-        askPassphrase: () async =>
-            host?.askSecret(tr('输入私钥口令', 'Key passphrase')),
+        askPassword: () async =>
+            automatic ? null : host?.askSecret(tr('输入密码', 'Password')),
+        askPassphrase: () async => automatic
+            ? null
+            : host?.askSecret(tr('输入私钥口令', 'Key passphrase')),
         confirmHostKey: (prompt) async =>
-            await host?.confirmHostKey(prompt) ?? false,
+            automatic ? false : await host?.confirmHostKey(prompt) ?? false,
       );
       if (generation != _generation) {
         connection.close();
@@ -104,7 +180,21 @@ class SshSession extends TerminalSession {
       final task = this.task;
       final SSHSession session;
       if (task == null) {
-        session = await connection.openShell(cols, rows);
+        if (_tmux) {
+          info(
+            tr(
+              '[tmux 会话 $tmuxSessionName：断线后服务器上的程序继续运行，重连会接回来]',
+              '[tmux session $tmuxSessionName: programs on the server keep running when the connection drops, and a reconnect attaches to it again]',
+            ),
+          );
+          session = await connection.execPty(
+            buildTmuxShellCommand(tmuxSessionName),
+            cols,
+            rows,
+          );
+        } else {
+          session = await connection.openShell(cols, rows);
+        }
       } else {
         final fileName = safeRemoteFileName(task.fileName);
         info(tr('正在上传 $fileName …', 'Uploading $fileName …'));
@@ -139,17 +229,36 @@ class SshSession extends TerminalSession {
     } on SshCancelled {
       connection.close();
       if (generation == _generation) {
-        info(tr('已取消', 'Cancelled'));
+        _recovering = false;
+        info(
+          automatic
+              ? tr(
+                  '[需要输入凭据，自动重连已停止；点右上角刷新手动重连]',
+                  '[Credentials are needed, so automatic reconnect stopped; tap refresh to reconnect]',
+                )
+              : tr('已取消', 'Cancelled'),
+        );
         logger.event('session', 'connection cancelled');
         setStatus(TerminalSessionStatus.failed, 'cancelled');
       }
     } catch (e) {
       connection.close();
       if (generation == _generation) {
-        final message = _describe(e);
-        error(message);
-        logger.event('session', 'connection failed', detail: message);
-        setStatus(TerminalSessionStatus.failed, message);
+        final kind = safeErrorKind(e);
+        error(_describe(e), log: false);
+        logger.event('session', 'connection failed', detail: kind);
+        setStatus(TerminalSessionStatus.failed, kind);
+        if (_recovering && isRetryableConnectError(e)) {
+          _scheduleRetry();
+        } else if (_recovering) {
+          _recovering = false;
+          info(
+            tr(
+              '[这个错误重试不会好，自动重连已停止]',
+              '[Retrying will not help with this error, so automatic reconnect stopped]',
+            ),
+          );
+        }
       }
     }
   }
@@ -213,11 +322,57 @@ class SshSession extends TerminalSession {
     logger.event(
       'session',
       task == null
-          ? 'connected to ${profile.endpoint}'
-          : 'running ${task!.fileName} on ${profile.endpoint}',
+          ? 'connected as ${profile.username}${_tmux ? ' (tmux)' : ''}'
+          : 'running ${task!.fileName} as ${profile.username}',
     );
     setStatus(TerminalSessionStatus.running);
+    _stableTimer = Timer(kStableAfter, () {
+      if (generation != _generation) return;
+      _backoff.reset();
+      _recovering = false;
+    });
+    if (_tmux) _startWatchdog(generation);
     unawaited(_watch(session, generation));
+  }
+
+  void _startWatchdog(int generation) {
+    _watchdog?.cancel();
+    _probeFailures = 0;
+    _watchdog = Timer.periodic(
+      kWatchdogInterval,
+      (_) => unawaited(_probe(generation)),
+    );
+  }
+
+  Future<void> _probe(int generation) async {
+    if (_probing ||
+        inBackground ||
+        generation != _generation ||
+        status != TerminalSessionStatus.running) {
+      return;
+    }
+    final connection = _connection;
+    if (connection == null) return;
+    _probing = true;
+    try {
+      final alive = await connection.isAlive(timeout: kProbeTimeout);
+      if (generation != _generation || inBackground) return;
+      if (alive) {
+        _probeFailures = 0;
+        return;
+      }
+      _probeFailures++;
+      logger.event(
+        'session',
+        'connection check failed',
+        detail: '$_probeFailures of $kProbeFailuresToDrop',
+      );
+      if (_probeFailures >= kProbeFailuresToDrop) {
+        _reconnect('no answer to the keep-alive checks');
+      }
+    } finally {
+      _probing = false;
+    }
   }
 
   Future<void> _watch(SSHSession session, int generation) async {
@@ -237,23 +392,39 @@ class SshSession extends TerminalSession {
     logger.event(
       'session',
       'ended',
-      detail: '${failure == null ? 'remote closed' : 'error: $failure'}'
+      detail: '${failure == null ? 'remote closed' : 'error: ${safeErrorKind(failure)}'}'
           '${seconds == null ? '' : ' after ${seconds}s'}',
     );
     setStatus(TerminalSessionStatus.closed, 'ended');
-    if (task != null || !droppedWhileAway) return;
-    // Lost while the app was away. Reconnecting while it is still in the
-    // background does not work (the system freezes it again), so that waits
-    // for the app to come back; once per time away.
-    if (inBackground) {
-      _reconnectWhenBack = true;
-    } else if (_autoReconnectEpisode != backgroundEpisode) {
-      _autoReconnectEpisode = backgroundEpisode;
-      _reconnect('ended while the app was away');
+    if (failure == null) _recovering = false;
+    if (task != null) return;
+    if (droppedWhileAway) {
+      // Lost while the app was away. Reconnecting while it is still in the
+      // background does not work (the system freezes it again), so that waits
+      // for the app to come back; once per time away.
+      if (inBackground) {
+        _reconnectWhenBack = true;
+      } else if (_autoReconnectEpisode != backgroundEpisode) {
+        _autoReconnectEpisode = backgroundEpisode;
+        _reconnect('ended while the app was away');
+      }
+      return;
+    }
+    // Broken by an error while the app was in use. With tmux nothing is lost
+    // by connecting again, so it happens on its own; without tmux the shell
+    // and what ran in it are gone and the person decides.
+    if (failure != null && profile.useTmux) {
+      _recovering = true;
+      _scheduleRetry();
     }
   }
 
+  /// Connects again at once; further attempts, if it fails, follow the
+  /// backoff.
   void _reconnect(String reason) {
+    _recovering = true;
+    _retryTimer?.cancel();
+    _retryTimer = null;
     info(
       tr(
         '[连接已失效，正在重新连接…]',
@@ -261,7 +432,41 @@ class SshSession extends TerminalSession {
       ),
     );
     logger.event('session', 'reconnect', detail: reason);
+    _autoAttempt = true;
     unawaited(start());
+  }
+
+  void _scheduleRetry() {
+    final delay = _backoff.next();
+    if (delay == null) {
+      _recovering = false;
+      info(
+        tr(
+          '[自动重连已停止（试了 ${_backoff.attempts} 次），点右上角刷新手动重连]',
+          '[Automatic reconnect stopped after ${_backoff.attempts} attempts; tap refresh to reconnect]',
+        ),
+      );
+      logger.event(
+        'session',
+        'auto reconnect gave up',
+        detail: '${_backoff.attempts} attempts',
+      );
+      return;
+    }
+    final seconds = (delay.inMilliseconds / 1000).ceil();
+    info(
+      tr(
+        '[$seconds 秒后重新连接（第 ${_backoff.attempts} 次）…]',
+        '[Reconnecting in ${seconds}s (attempt ${_backoff.attempts})…]',
+      ),
+    );
+    final generation = _generation;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(delay, () {
+      if (generation != _generation) return;
+      _autoAttempt = true;
+      unawaited(start());
+    });
   }
 
   /// The app is in front again after [away]. A connection that ended meanwhile
@@ -299,7 +504,11 @@ class SshSession extends TerminalSession {
       _autoReconnectEpisode = backgroundEpisode;
       _reconnect('no answer after ${away.inSeconds}s away');
     } catch (e) {
-      logger.event('session', 'connection check failed', detail: '$e');
+      logger.event(
+        'session',
+        'connection check failed',
+        detail: safeErrorKind(e),
+      );
     }
   }
 
@@ -320,6 +529,11 @@ class SshSession extends TerminalSession {
   Future<void> close() async {
     final wasAlive = isAlive;
     _generation++;
+    _recovering = false;
+    _autoAttempt = false;
+    _backoff.reset();
+    _retryTimer?.cancel();
+    _retryTimer = null;
     await _teardown();
     if (wasAlive) logger.event('session', 'closed');
     setStatus(TerminalSessionStatus.closed);
