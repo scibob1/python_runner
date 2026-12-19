@@ -83,6 +83,11 @@ class SessionLogger {
   /// Width of the terminal window in columns, if known.
   final int Function()? columns;
 
+  /// Applied to every block of output text before it is written to the log
+  /// (the screen is not affected). SSH sessions use it to keep the server's
+  /// name and address out of the log.
+  String Function(String text)? redact;
+
   final StringBuffer _out = StringBuffer();
   final CommandLineModel _model = CommandLineModel();
   Timer? _timer;
@@ -306,6 +311,8 @@ class SessionLogger {
       _pendingEcho = null;
       _pendingEchoPrompt = null;
     }
+    final hide = redact;
+    if (hide != null) text = hide(text);
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
     final lines = trimmed.split('\n');

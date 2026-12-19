@@ -174,12 +174,14 @@ abstract class TerminalSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Shows [raw] on the screen, keeps it for readers and records it.
+  /// Shows [raw] on the screen, keeps it for readers and records it. With
+  /// `log: false` it is shown and kept for readers but not written to the log
+  /// (for text that names the server).
   @protected
-  void emit(String raw) {
+  void emit(String raw, {bool log = true}) {
     terminal.write(raw);
     ring.append(stripAnsi(raw));
-    logger.output(raw);
+    if (log) logger.output(raw);
   }
 
   /// Local echo of typed characters: shown and readable, but not logged as
@@ -199,9 +201,11 @@ abstract class TerminalSession extends ChangeNotifier {
     ring.append(stripAnsi(text));
   }
 
-  void info(String text) => emit('\x1b[90m$text\x1b[0m\r\n');
+  void info(String text, {bool log = true}) =>
+      emit('\x1b[90m$text\x1b[0m\r\n', log: log);
 
-  void error(String text) => emit('\x1b[31m$text\x1b[0m\r\n');
+  void error(String text, {bool log = true}) =>
+      emit('\x1b[31m$text\x1b[0m\r\n', log: log);
 
   Future<void> start();
 
