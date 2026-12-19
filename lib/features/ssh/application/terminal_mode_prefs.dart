@@ -35,10 +35,7 @@ class TerminalModePrefs {
   const TerminalModePrefs._();
 
   static const String key = 'terminal_mode';
-
-  /// The stored key keeps its old name so that the setting survives the rename
-  /// of [PtyLineDisplay].
-  static const String displayKey = 'debian_pty_display';
+  static const String displayKey = 'pty_line_display';
 
   static Future<TerminalMode> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -51,10 +48,6 @@ class TerminalModePrefs {
         ? PtyLineDisplay.scroll
         : PtyLineDisplay.wrap;
   }
-
-  /// The old name of [loadLineDisplay], still used by two pages that have not
-  /// been touched since the rename.
-  static Future<PtyLineDisplay> loadDebianDisplay() => loadLineDisplay();
 
   static Future<void> saveLineDisplay(PtyLineDisplay display) async {
     final prefs = await SharedPreferences.getInstance();

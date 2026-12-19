@@ -16,12 +16,11 @@ void main() {
     expect(await TerminalModePrefs.loadLineDisplay(), PtyLineDisplay.scroll);
   });
 
-  test('a choice stored before the rename is still read', () async {
+  test('the stored value is read from the current key', () async {
     SharedPreferences.setMockInitialValues(<String, Object>{
-      'debian_pty_display': 'scroll',
+      TerminalModePrefs.displayKey: 'scroll',
     });
     expect(await TerminalModePrefs.loadLineDisplay(), PtyLineDisplay.scroll);
-    expect(await TerminalModePrefs.loadDebianDisplay(), PtyLineDisplay.scroll);
   });
 
   test('the local shell opens on a PTY only for PTY mode with one-line display',
