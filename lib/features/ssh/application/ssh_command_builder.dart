@@ -1,6 +1,8 @@
 /// Pure helpers that build the shell snippets used for remote runs.
 library;
 
+import '../domain/ssh_profile.dart';
+
 /// Quotes [value] for a POSIX shell.
 String shQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
 
@@ -50,4 +52,43 @@ String buildRunCommand({
 String _cleanPythonCommand(String value) {
   final cleaned = value.replaceAll(RegExp(r'[\r\n]'), ' ').trim();
   return cleaned.isEmpty ? 'python3' : cleaned;
+}
+
+/// The tmux session a tab uses: the host's base name for the first tab of a
+/// host, `base-2`, `base-3`, ... for further tabs open at the same time. The
+/// name is the same after a reconnect or an app restart, which is what lets a
+/// reconnect find the session again.
+String tmuxSessionFor(String base, int slot) {
+  final name = isValidTmuxSessionName(base) ? base : kDefaultTmuxSession;
+  return slot <= 1 ? name : '$name-$slot';
+}
+
+final RegExp _tmuxFullName = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}$');
+
+/// The command that starts the interactive shell inside tmux, for the SSH
+/// "exec" request:
+///
+/// * `new-session -A` attaches to the session if it exists and creates it
+///   otherwise, so a reconnect continues where the connection was lost.
+/// * `-D` detaches any client still attached to it: the previous connection
+///   may not be known to be dead by the server yet, and its size would
+///   otherwise limit the new one.
+/// * It goes through `sh -c '...'` so that it works whatever the login shell
+///   of the user is (fish, csh, ...), and only uses double quotes and no `!`
+///   inside, so that single quoting is safe in all of them.
+/// * Without tmux on the server the user gets a plain login shell and a
+///   notice, instead of a session that ends at once.
+///
+/// [sessionName] is checked here again and must be letters, digits, `_`, `-`.
+String buildTmuxShellCommand(String sessionName) {
+  if (!_tmuxFullName.hasMatch(sessionName)) {
+    throw ArgumentError.value(sessionName, 'sessionName', 'not a valid name');
+  }
+  const notice =
+      '[tmux was not found on the server: this is a plain shell and it ends '
+      'when the connection drops]';
+  return "sh -c 'PATH=\"\$PATH:/usr/local/bin:/opt/homebrew/bin\"; export PATH; "
+      'if command -v tmux >/dev/null 2>&1; then '
+      'exec tmux new-session -A -D -s $sessionName; '
+      'else echo "$notice" >&2; exec "\${SHELL:-/bin/sh}" -l; fi\'';
 }

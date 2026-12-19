@@ -28,10 +28,12 @@ class _SshProfileEditPageState extends State<SshProfileEditPage> {
   final _passphrase = TextEditingController();
   final _remoteDir = TextEditingController(text: SshProfile.defaultRemoteDir);
   final _python = TextEditingController(text: SshProfile.defaultPythonCommand);
+  final _tmuxName = TextEditingController(text: kDefaultTmuxSession);
 
   SshAuthType _auth = SshAuthType.password;
   SshSecrets _saved = SshSecrets.empty;
   bool _clearSaved = false;
+  bool _useTmux = true;
   bool _loading = true;
   bool _saving = false;
 
@@ -47,6 +49,8 @@ class _SshProfileEditPageState extends State<SshProfileEditPage> {
       _auth = profile.authType;
       _remoteDir.text = profile.remoteDir;
       _python.text = profile.pythonCommand;
+      _useTmux = profile.useTmux;
+      _tmuxName.text = profile.tmuxSession;
       _loadSecrets(profile.id);
     } else {
       _loading = false;
@@ -73,6 +77,7 @@ class _SshProfileEditPageState extends State<SshProfileEditPage> {
     _passphrase.dispose();
     _remoteDir.dispose();
     _python.dispose();
+    _tmuxName.dispose();
     super.dispose();
   }
 
@@ -87,6 +92,7 @@ class _SshProfileEditPageState extends State<SshProfileEditPage> {
 
     final host = _host.text.trim();
     final user = _user.text.trim();
+    final tmuxName = _tmuxName.text.trim();
     final profile = SshProfile(
       id: widget.profile?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
       name: _name.text.trim().isEmpty ? '$user@$host' : _name.text.trim(),
@@ -100,6 +106,8 @@ class _SshProfileEditPageState extends State<SshProfileEditPage> {
       pythonCommand: _python.text.trim().isEmpty
           ? SshProfile.defaultPythonCommand
           : _python.text.trim(),
+      useTmux: _useTmux,
+      tmuxSession: tmuxName.isEmpty ? kDefaultTmuxSession : tmuxName,
     );
     final store = SshProfileStore.instance;
     await store.upsertProfile(profile);
@@ -353,6 +361,41 @@ class _SshProfileEditPageState extends State<SshProfileEditPage> {
                               : t('清除已保存的凭据', 'Clear saved credentials'),
                         ),
                       ),
+                    ),
+                  const SizedBox(height: 16),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _useTmux,
+                    onChanged: (value) => setState(() => _useTmux = value),
+                    title: Text(t('用 tmux 保持会话', 'Keep the session with tmux')),
+                    subtitle: Text(
+                      t(
+                        '连接断开时（比如 App 切到后台），服务器上正在运行的程序不会被杀掉，重连后自动接回原来的会话。服务器需要安装 tmux；没有安装时会退回普通 shell。',
+                        'When the connection drops (for example the app goes to the background), programs running on the server are not killed, and the reconnect attaches to the same session. The server needs tmux; without it a plain shell is used.',
+                      ),
+                    ),
+                  ),
+                  if (_useTmux)
+                    TextFormField(
+                      controller: _tmuxName,
+                      autocorrect: false,
+                      decoration: InputDecoration(
+                        labelText: t('tmux 会话名', 'tmux session name'),
+                        helperText: t(
+                          '字母、数字、_ 和 -，最多 24 个字符。同一台服务器同时开多个标签时，后面的会加 -2、-3',
+                          'Letters, digits, _ and -, at most 24 characters. Further tabs of this host at the same time add -2, -3',
+                        ),
+                      ),
+                      validator: (value) {
+                        final text = (value ?? '').trim();
+                        if (text.isEmpty || isValidTmuxSessionName(text)) {
+                          return null;
+                        }
+                        return t(
+                          '只能用字母、数字、_ 和 -，且不能以 - 开头',
+                          'Letters, digits, _ and - only, not starting with -',
+                        );
+                      },
                     ),
                   const SizedBox(height: 16),
                   TextFormField(
