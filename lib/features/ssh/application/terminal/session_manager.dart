@@ -124,10 +124,37 @@ class TerminalSessionManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The lowest tab number of [profile] that no other open tab of it uses. A
+  /// tab keeps its number (and so its tmux session on the server) when it
+  /// reconnects, and the first tab always gets the same session, also after the
+  /// app was restarted.
+  int _freeTmuxSlot(SshProfile profile) {
+    final used = <int>{
+      for (final session in _sessions)
+        if (session is SshSession &&
+            session.task == null &&
+            session.profile.id == profile.id &&
+            session.holdsSlot)
+          session.tmuxSlot,
+    };
+    var slot = 1;
+    while (used.contains(slot)) {
+      slot++;
+    }
+    return slot;
+  }
+
   SshSession createSsh(SshProfile profile, {SshRemoteTask? task}) {
     _makeRoom();
     final n = ++_counter;
-    return _add(SshSession(id: 'ssh-$n', profile: profile, task: task));
+    return _add(
+      SshSession(
+        id: 'ssh-$n',
+        profile: profile,
+        task: task,
+        tmuxSlot: task == null ? _freeTmuxSlot(profile) : 1,
+      ),
+    );
   }
 
   Future<void> remove(String id) async {
