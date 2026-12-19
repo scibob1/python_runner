@@ -216,7 +216,7 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
 
   Future<void> _newLocal() async {
     final mode = await TerminalModePrefs.load();
-    final display = await TerminalModePrefs.loadDebianDisplay();
+    final display = await TerminalModePrefs.loadLineDisplay();
     if (!mounted) return;
     try {
       final session = localUsesPty(mode, display)
@@ -254,7 +254,7 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
     final t = SshText.of(context);
     final profiles = await SshProfileStore.instance.loadProfiles();
     final mode = await TerminalModePrefs.load();
-    final display = await TerminalModePrefs.loadDebianDisplay();
+    final display = await TerminalModePrefs.loadLineDisplay();
     if (!mounted) return;
     final modeName = mode == TerminalMode.pty
         ? t('PTY 模式', 'PTY mode')
