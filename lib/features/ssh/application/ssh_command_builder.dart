@@ -65,6 +65,15 @@ String tmuxSessionFor(String base, int slot) {
 
 final RegExp _tmuxFullName = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}$');
 
+void _checkTmuxName(String sessionName) {
+  if (!_tmuxFullName.hasMatch(sessionName)) {
+    throw ArgumentError.value(sessionName, 'sessionName', 'not a valid name');
+  }
+}
+
+const String _tmuxPath =
+    r'PATH="$PATH:/usr/local/bin:/opt/homebrew/bin"; export PATH; ';
+
 /// The command that starts the interactive shell inside tmux, for the SSH
 /// "exec" request:
 ///
@@ -81,9 +90,7 @@ final RegExp _tmuxFullName = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}$');
 ///
 /// [sessionName] is checked here again and must be letters, digits, `_`, `-`.
 String buildTmuxShellCommand(String sessionName) {
-  if (!_tmuxFullName.hasMatch(sessionName)) {
-    throw ArgumentError.value(sessionName, 'sessionName', 'not a valid name');
-  }
+  _checkTmuxName(sessionName);
   const notice =
       '[tmux was not found on the server: this is a plain shell and it ends '
       'when the connection drops]';
@@ -91,4 +98,64 @@ String buildTmuxShellCommand(String sessionName) {
       'if command -v tmux >/dev/null 2>&1; then '
       'exec tmux new-session -A -D -s $sessionName; '
       'else echo "$notice" >&2; exec "\${SHELL:-/bin/sh}" -l; fi\'';
+}
+
+/// The tmux session a script run uses: `run-` and the script's name without
+/// its extension, reduced to letters, digits, `_` and `-`. Running the same
+/// script again while it still runs attaches to that run; a reconnect finds
+/// its run again by this name.
+String tmuxRunSessionName(String fileName) {
+  final base = safeRemoteFileName(fileName);
+  final dot = base.lastIndexOf('.');
+  final stem = dot > 0 ? base.substring(0, dot) : base;
+  var slug = stem.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+  if (slug.length > 24) slug = slug.substring(0, 24);
+  if (slug.isEmpty) slug = 'script';
+  return 'run-$slug';
+}
+
+/// Stores the small runner file for [sessionName] on the server. tmux starts
+/// this file, so that the run command (with the script name and directory,
+/// which may hold any characters) never has to be quoted inside the tmux
+/// command.
+String buildRunnerUploadCommand(String sessionName) {
+  _checkTmuxName(sessionName);
+  return 'mkdir -p "\$HOME/.pyrunner" && '
+      'cat > "\$HOME/.pyrunner/$sessionName.sh"';
+}
+
+/// What the runner file holds: the run command, then a wait for Enter. Without
+/// the wait the run's last screen would disappear with the tmux session the
+/// moment the script ends.
+String buildRunnerScript({
+  required String remoteDir,
+  required String fileName,
+  String pythonCommand = 'python3',
+}) {
+  final run = buildRunCommand(
+    remoteDir: remoteDir,
+    fileName: fileName,
+    pythonCommand: pythonCommand,
+  );
+  return '$run\n'
+      r"printf '[press Enter to close]\n'"
+      '\nread _answer\n';
+}
+
+/// Starts the runner file of [sessionName] in a tmux session of that name, for
+/// the SSH "exec" request. With [attachOnly] it only attaches to the session,
+/// which is what a reconnect does: starting the script again after it had
+/// finished would run it twice. Same quoting rules as [buildTmuxShellCommand].
+String buildTmuxRunCommand(String sessionName, {bool attachOnly = false}) {
+  _checkTmuxName(sessionName);
+  final runner = '\$HOME/.pyrunner/$sessionName.sh';
+  final tmuxPart = attachOnly
+      ? 'exec tmux attach-session -t =$sessionName'
+      : 'exec tmux new-session -A -D -s $sessionName "sh \\"$runner\\""';
+  final otherwise = attachOnly
+      ? 'echo "[tmux was not found on the server]" >&2; exit 1'
+      : 'exec sh "$runner"';
+  return "sh -c '$_tmuxPath"
+      'if command -v tmux >/dev/null 2>&1; then $tmuxPart; '
+      'else $otherwise; fi\'';
 }
