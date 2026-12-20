@@ -14,11 +14,18 @@ import '../../application/terminal/terminal_copy_support.dart';
 import '../pages/terminal_text_page.dart';
 import '../ssh_text.dart';
 
-/// Applies a sticky Ctrl modifier to text typed on the soft keyboard.
+/// Applies a sticky Ctrl modifier to text typed on the soft keyboard, and
+/// holds how touch scrolling reaches full-screen programs.
 ///
 /// Owners run everything the terminal emits through [apply] before sending it.
 class TerminalInputFilter {
   final ValueNotifier<bool> ctrl = ValueNotifier<bool>(false);
+
+  /// Whether swiping the screen while a full-screen program (tmux, vim, less)
+  /// is showing sends it arrow keys, as most terminal emulators do. Off for SSH
+  /// terminals: there a swipe would move the cursor or walk through the shell
+  /// history on the server.
+  bool simulateScroll = true;
 
   String apply(String data) {
     if (!ctrl.value || data.isEmpty) return data;
@@ -356,6 +363,7 @@ class _TerminalPaneState extends State<TerminalPane> {
                 scrollController: _scroll,
                 autofocus: true,
                 deleteDetection: true,
+                simulateScroll: widget.filter.simulateScroll,
                 textStyle: TerminalStyle(fontSize: _fontSize),
                 padding: const EdgeInsets.all(6),
               ),

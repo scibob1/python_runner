@@ -107,6 +107,8 @@ abstract class TerminalSession extends ChangeNotifier {
         record,
       ),
     );
+    // A swipe must not turn into arrow keys on a server (see the filter).
+    filter.simulateScroll = kind != 'ssh';
   }
 
   final String id;
