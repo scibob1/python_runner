@@ -46,12 +46,14 @@ class SshRemoteTask {
 
 /// A shell (or a remote script run) on an SSH host.
 ///
-/// With [SshProfile.useTmux] the shell runs inside a tmux session on the
-/// server. A lost connection then only detaches tmux: what runs in it keeps
-/// running, and the reconnect attaches to the same session again. The session
-/// is reconnected automatically (with growing, randomised delays) when the
-/// connection was lost while the app was away or broke with an error, and
-/// never when the user or the server ended the shell on purpose.
+/// With [SshProfile.useTmux] the shell, or the script run, happens inside a
+/// tmux session on the server. A lost connection then only detaches tmux: what
+/// runs in it keeps running, and the reconnect attaches to the same session
+/// again (for a script run it only attaches, it never starts the script a
+/// second time). The session is reconnected automatically (with growing,
+/// randomised delays) when the connection was lost while the app was away or
+/// broke with an error, and never when the user or the server ended the shell
+/// on purpose.
 ///
 /// What is written to the log about the connection is the user name only; the
 /// server's name and address, the port and everything about the login stay on
@@ -98,7 +100,13 @@ class SshSession extends TerminalSession {
   bool _probing = false;
   int _probeFailures = 0;
 
-  bool get _tmux => task == null && profile.useTmux;
+  /// Whether the script run was started on the server already, so that an
+  /// automatic reconnect attaches to it instead of uploading and starting it
+  /// again.
+  bool _taskStarted = false;
+
+  /// Whether what runs here lives in tmux on the server (a shell or a script).
+  bool get _tmux => profile.useTmux;
 
   /// The tmux session this tab uses on the server.
   String get tmuxSessionName => tmuxSessionFor(profile.tmuxSession, tmuxSlot);
@@ -195,6 +203,51 @@ class SshSession extends TerminalSession {
         } else {
           session = await connection.openShell(cols, rows);
         }
+      } else if (_tmux) {
+        final runName = tmuxRunSessionName(task.fileName);
+        info(
+          tr(
+            '[tmux 会话 $runName：断线后脚本继续运行，重连会接回来；脚本结束后按回车关闭]',
+            '[tmux session $runName: the script keeps running if the connection drops and a reconnect attaches to it; press Enter to close once it has ended]',
+          ),
+        );
+        if (automatic && _taskStarted) {
+          // Only attach: the script may have finished, and then it must not
+          // run a second time.
+          session = await connection.execPty(
+            buildTmuxRunCommand(runName, attachOnly: true),
+            cols,
+            rows,
+          );
+        } else {
+          final fileName = safeRemoteFileName(task.fileName);
+          info(tr('正在上传 $fileName …', 'Uploading $fileName …'));
+          await connection.uploadText(
+            buildUploadCommand(
+              remoteDir: profile.remoteDir,
+              fileName: fileName,
+            ),
+            task.content,
+          );
+          await connection.uploadText(
+            buildRunnerUploadCommand(runName),
+            buildRunnerScript(
+              remoteDir: profile.remoteDir,
+              fileName: fileName,
+              pythonCommand: profile.pythonCommand,
+            ),
+          );
+          if (generation != _generation) {
+            connection.close();
+            return;
+          }
+          session = await connection.execPty(
+            buildTmuxRunCommand(runName),
+            cols,
+            rows,
+          );
+        }
+        _taskStarted = true;
       } else {
         final fileName = safeRemoteFileName(task.fileName);
         info(tr('正在上传 $fileName …', 'Uploading $fileName …'));
@@ -319,11 +372,12 @@ class SshSession extends TerminalSession {
     _connectedAt = DateTime.now();
     if (_hasConnected) _separator();
     _hasConnected = true;
+    final via = _tmux ? ' (tmux)' : '';
     logger.event(
       'session',
       task == null
-          ? 'connected as ${profile.username}${_tmux ? ' (tmux)' : ''}'
-          : 'running ${task!.fileName} as ${profile.username}',
+          ? 'connected as ${profile.username}$via'
+          : 'running ${task!.fileName} as ${profile.username}$via',
     );
     setStatus(TerminalSessionStatus.running);
     _stableTimer = Timer(kStableAfter, () {
@@ -397,7 +451,8 @@ class SshSession extends TerminalSession {
     );
     setStatus(TerminalSessionStatus.closed, 'ended');
     if (failure == null) _recovering = false;
-    if (task != null) return;
+    // A script run outside tmux is over when its connection is.
+    if (task != null && !_tmux) return;
     if (droppedWhileAway) {
       // Lost while the app was away. Reconnecting while it is still in the
       // background does not work (the system freezes it again), so that waits
@@ -413,7 +468,7 @@ class SshSession extends TerminalSession {
     // Broken by an error while the app was in use. With tmux nothing is lost
     // by connecting again, so it happens on its own; without tmux the shell
     // and what ran in it are gone and the person decides.
-    if (failure != null && profile.useTmux) {
+    if (failure != null && _tmux) {
       _recovering = true;
       _scheduleRetry();
     }
@@ -475,7 +530,7 @@ class SshSession extends TerminalSession {
   /// it is gone.
   @override
   Future<void> onForeground(Duration away) async {
-    if (task != null) return;
+    if (task != null && !_tmux) return;
     try {
       if (_reconnectWhenBack) {
         _autoReconnectEpisode = backgroundEpisode;
