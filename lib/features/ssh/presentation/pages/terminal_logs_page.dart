@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:python_runner/services/native_bridge.dart';
 
+import '../../application/log/command_groups.dart';
 import '../../application/log/log_record.dart';
 import '../../application/log/segmented_log_store.dart';
 import '../../application/log/terminal_logs.dart';
 import '../ssh_text.dart';
+import '../widgets/command_group_tile.dart';
 import '../widgets/log_record_tile.dart';
 
 String _formatBytes(int bytes) {
@@ -14,8 +16,8 @@ String _formatBytes(int bytes) {
 }
 
 /// The three logs: terminal sessions, AI conversation and AI operations.
-/// Each can be shown as a summary, standard or detailed, and exported or
-/// deleted.
+/// Each can be shown as a summary, standard or detailed, searched, and
+/// exported or deleted. The terminal log can also be read by command.
 class TerminalLogsPage extends StatefulWidget {
   const TerminalLogsPage({super.key, this.initialChannel = LogChannel.terminal});
 
@@ -32,8 +34,10 @@ class _TerminalLogsPageState extends State<TerminalLogsPage>
     vsync: this,
     initialIndex: widget.initialChannel.index,
   );
+  final TextEditingController _search = TextEditingController();
   int _level = 1;
   int _reload = 0;
+  bool _grouped = true;
   final Map<LogChannel, String?> _session = <LogChannel, String?>{
     for (final channel in LogChannel.values) channel: null,
   };
@@ -49,6 +53,7 @@ class _TerminalLogsPageState extends State<TerminalLogsPage>
   @override
   void dispose() {
     _tabs.dispose();
+    _search.dispose();
     super.dispose();
   }
 
@@ -194,6 +199,7 @@ class _TerminalLogsPageState extends State<TerminalLogsPage>
   @override
   Widget build(BuildContext context) {
     final t = SshText.of(context);
+    final isTerminal = _channel == LogChannel.terminal;
     return Scaffold(
       appBar: AppBar(
         title: Text(t('日志', 'Logs')),
@@ -221,7 +227,7 @@ class _TerminalLogsPageState extends State<TerminalLogsPage>
             itemBuilder: (context) => [
               PopupMenuItem(value: 'export', child: Text(t('导出…', 'Export…'))),
               PopupMenuItem(value: 'delete', child: Text(t('删除…', 'Delete…'))),
-              if (_channel == LogChannel.terminal)
+              if (isTerminal)
                 CheckedPopupMenuItem(
                   value: 'record',
                   checked: TerminalLogs.instance.recordTerminal,
@@ -266,6 +272,41 @@ class _TerminalLogsPageState extends State<TerminalLogsPage>
               ),
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _search,
+                    autocorrect: false,
+                    textInputAction: TextInputAction.search,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      hintText: t('搜索命令或输出', 'Search commands and output'),
+                      suffixIcon: _search.text.isEmpty
+                          ? null
+                          : IconButton(
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () => setState(_search.clear),
+                            ),
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                if (isTerminal) ...[
+                  const SizedBox(width: 8),
+                  FilterChip(
+                    label: Text(t('按命令', 'By command')),
+                    selected: _grouped,
+                    onSelected: (value) => setState(() => _grouped = value),
+                  ),
+                ],
+              ],
+            ),
+          ),
           Expanded(
             child: TabBarView(
               controller: _tabs,
@@ -276,6 +317,8 @@ class _TerminalLogsPageState extends State<TerminalLogsPage>
                     channel: channel,
                     level: _level,
                     sessionId: _session[channel],
+                    grouped: _grouped && channel == LogChannel.terminal,
+                    query: _search.text.trim(),
                     onSession: (id) => setState(() => _session[channel] = id),
                   ),
               ],
@@ -293,12 +336,16 @@ class _LogList extends StatefulWidget {
     required this.channel,
     required this.level,
     required this.sessionId,
+    required this.grouped,
+    required this.query,
     required this.onSession,
   });
 
   final LogChannel channel;
   final int level;
   final String? sessionId;
+  final bool grouped;
+  final String query;
   final ValueChanged<String?> onSession;
 
   @override
@@ -308,10 +355,16 @@ class _LogList extends StatefulWidget {
 class _LogListState extends State<_LogList> {
   static const int _pageSize = 200;
 
+  /// While searching, older pages are read until this many matches are on
+  /// screen or this many records have been looked at.
+  static const int _wantedMatches = 20;
+  static const int _searchLimit = 5000;
+
   final ScrollController _scroll = ScrollController();
   final List<LogRecord> _records = <LogRecord>[];
   LogStats? _stats;
   bool _loading = true;
+  bool _busy = false;
   bool _hasMore = true;
   bool _unavailable = false;
 
@@ -325,38 +378,71 @@ class _LogListState extends State<_LogList> {
   }
 
   @override
+  void didUpdateWidget(covariant _LogList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.query != widget.query) _searchMore();
+  }
+
+  @override
   void dispose() {
     _scroll.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    if (!_hasMore) return;
-    final first = _records.isEmpty;
-    final store = await TerminalLogs.instance.store(widget.channel);
-    if (store == null) {
-      if (mounted) {
-        setState(() {
-          _unavailable = true;
-          _loading = false;
-        });
+    if (!_hasMore || _busy) return;
+    _busy = true;
+    try {
+      final first = _records.isEmpty;
+      final store = await TerminalLogs.instance.store(widget.channel);
+      if (store == null) {
+        if (mounted) {
+          setState(() {
+            _unavailable = true;
+            _loading = false;
+          });
+        }
+        return;
       }
-      return;
+      final page = await store.readPage(
+        limit: _pageSize,
+        beforeMicros: first ? null : _records.last.t,
+        sessionId: widget.sessionId,
+        maxImportance: widget.level,
+      );
+      final stats = first ? await store.stats() : _stats;
+      if (!mounted) return;
+      setState(() {
+        _records.addAll(page);
+        _hasMore = page.length >= _pageSize;
+        _loading = false;
+        _stats = stats;
+      });
+    } finally {
+      _busy = false;
     }
-    final page = await store.readPage(
-      limit: _pageSize,
-      beforeMicros: first ? null : _records.last.t,
-      sessionId: widget.sessionId,
-      maxImportance: widget.level,
-    );
-    final stats = first ? await store.stats() : _stats;
-    if (!mounted) return;
-    setState(() {
-      _records.addAll(page);
-      _hasMore = page.length >= _pageSize;
-      _loading = false;
-      _stats = stats;
-    });
+    if (mounted) _searchMore();
+  }
+
+  bool _recordMatches(LogRecord record) {
+    final needle = widget.query.toLowerCase();
+    return record.s.toLowerCase().contains(needle) ||
+        (record.d?.toLowerCase().contains(needle) ?? false);
+  }
+
+  int get _matchCount {
+    if (widget.query.isEmpty) return _records.length;
+    return widget.grouped
+        ? groupByCommand(_records).where((g) => g.matches(widget.query)).length
+        : _records.where(_recordMatches).length;
+  }
+
+  /// Reads older pages while a search has too few matches to show.
+  void _searchMore() {
+    if (widget.query.isEmpty || !_hasMore || _busy) return;
+    if (_records.length >= _searchLimit) return;
+    if (_matchCount >= _wantedMatches) return;
+    _load();
   }
 
   @override
@@ -372,6 +458,17 @@ class _LogListState extends State<_LogList> {
         if (record.sid.isNotEmpty) record.sid,
     }.toList();
     final stats = _stats;
+    final searching = widget.query.isNotEmpty;
+    final List<Object> items = widget.grouped
+        ? <Object>[
+            for (final group in groupByCommand(_records))
+              if (!searching || group.matches(widget.query)) group,
+          ]
+        : <Object>[
+            for (final record in _records)
+              if (!searching || _recordMatches(record)) record,
+          ];
+    final searchedAll = !_hasMore || _records.length >= _searchLimit;
     return Column(
       children: [
         if (stats != null)
@@ -418,22 +515,57 @@ class _LogListState extends State<_LogList> {
               ],
             ),
           ),
+        if (searching)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                searchedAll
+                    ? t('找到 ${items.length} 条', '${items.length} found')
+                    : t(
+                        '找到 ${items.length} 条（已查看最近 ${_records.length} 条记录，继续下滑会查更早的）',
+                        '${items.length} found (looked through the latest ${_records.length} records; scroll down to look further back)',
+                      ),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
         Expanded(
-          child: _records.isEmpty
-              ? Center(child: Text(t('还没有记录', 'No records yet')))
+          child: items.isEmpty
+              ? Center(
+                  child: Text(
+                    searching
+                        ? t('没有匹配的记录', 'No matching records')
+                        : t('还没有记录', 'No records yet'),
+                  ),
+                )
               : ListView.builder(
                   controller: _scroll,
                   padding: const EdgeInsets.only(bottom: 24),
-                  itemCount: _records.length + (_hasMore ? 1 : 0),
+                  itemCount: items.length + (_hasMore ? 1 : 0),
                   itemBuilder: (context, index) {
-                    if (index >= _records.length) {
+                    if (index >= items.length) {
                       return const Padding(
                         padding: EdgeInsets.all(16),
                         child: Center(child: CircularProgressIndicator()),
                       );
                     }
+                    final item = items[index];
+                    if (item is CommandGroup) {
+                      return item.kind == CommandGroupKind.event
+                          ? LogRecordTile(record: item.head, level: widget.level)
+                          : CommandGroupTile(
+                              key: ValueKey('${item.head.sid}-${item.head.t}'),
+                              group: item,
+                              level: widget.level,
+                            );
+                    }
                     return LogRecordTile(
-                      record: _records[index],
+                      record: item as LogRecord,
                       level: widget.level,
                     );
                   },
