@@ -33,7 +33,7 @@ class _SshProfileEditPageState extends State<SshProfileEditPage> {
   SshAuthType _auth = SshAuthType.password;
   SshSecrets _saved = SshSecrets.empty;
   bool _clearSaved = false;
-  bool _useTmux = true;
+  bool _useTmux = false;
   bool _loading = true;
   bool _saving = false;
 
@@ -367,11 +367,11 @@ class _SshProfileEditPageState extends State<SshProfileEditPage> {
                     contentPadding: EdgeInsets.zero,
                     value: _useTmux,
                     onChanged: (value) => setState(() => _useTmux = value),
-                    title: Text(t('用 tmux 保持会话', 'Keep the session with tmux')),
+                    title: Text(t('用 tmux 保持会话（默认关闭）', 'Keep the session with tmux (off by default)')),
                     subtitle: Text(
                       t(
-                        '连接断开时（比如 App 切到后台），服务器上正在运行的程序不会被杀掉，重连后自动接回原来的会话。服务器需要安装 tmux；没有安装时会退回普通 shell。',
-                        'When the connection drops (for example the app goes to the background), programs running on the server are not killed, and the reconnect attaches to the same session. The server needs tmux; without it a plain shell is used.',
+                        '需要时再开。开启后，连接断开时（比如 App 切到后台）服务器上正在运行的程序不会被杀掉，重连后自动接回原来的会话。服务器需要安装 tmux；没有安装时会退回普通 shell。也可以不开，只在主机列表里选“用 tmux 打开终端”临时使用。',
+                        'Turn it on when you need it. When the connection drops (for example the app goes to the background), programs running on the server are not killed, and the reconnect attaches to the same session. The server needs tmux; without it a plain shell is used. You can also leave it off and pick "Open terminal with tmux" in the host list for a single terminal.',
                       ),
                     ),
                   ),
