@@ -372,8 +372,8 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: Text(
                     t(
-                      '连接任意 SSH 服务器，在远程终端里工作，或把脚本放到远程运行。每次打开都是一个独立的终端标签，可以同时有多个。也可以连接手机上 Stryker 等虚拟机里的 Debian：主机填 127.0.0.1 和它的 SSH 端口，用“生成密钥”后把公钥加入虚拟机的 authorized_keys。',
-                      'Connect to any SSH server, work in a remote terminal, or run scripts remotely. Every open is its own terminal tab, and you can have several. You can also reach a Debian VM on this phone (for example Stryker): use 127.0.0.1 and its SSH port, generate a key here and add the public key to the VM\'s authorized_keys.',
+                      '连接任意 SSH 服务器，在远程终端里工作，或把脚本放到远程运行。每次打开都是一个独立的终端标签，可以同时有多个。默认是普通连接；需要让服务器上的程序在断线后继续运行时，在主机菜单里选“用 tmux 打开终端”，或在编辑主机里长期开启。也可以连接手机上 Stryker 等虚拟机里的 Debian：主机填 127.0.0.1 和它的 SSH 端口，用“生成密钥”后把公钥加入虚拟机的 authorized_keys。',
+                      'Connect to any SSH server, work in a remote terminal, or run scripts remotely. Every open is its own terminal tab, and you can have several. Connections are plain by default; to keep what runs on the server alive after a dropped connection, pick "Open terminal with tmux" in the host menu, or turn it on for good when editing the host. You can also reach a Debian VM on this phone (for example Stryker): use 127.0.0.1 and its SSH port, generate a key here and add the public key to the VM\'s authorized_keys.',
                     ),
                     style: TextStyle(
                       fontSize: 12,
@@ -390,7 +390,9 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                   ListTile(
                     leading: const Icon(Icons.dns_outlined),
                     title: Text(profile.name),
-                    subtitle: Text('${profile.endpoint}\n${profile.remoteDir}'),
+                    subtitle: Text(
+                      '${profile.endpoint}${profile.useTmux ? '  · tmux' : ''}\n${profile.remoteDir}',
+                    ),
                     isThreeLine: true,
                     onTap: () => _openTerminal(profile),
                     trailing: PopupMenuButton<String>(
@@ -398,6 +400,8 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                         switch (value) {
                           case 'terminal':
                             _openTerminal(profile);
+                          case 'tmux':
+                            _openTerminal(profile.copyWith(useTmux: true));
                           case 'run':
                             _runScript(profile);
                           case 'edit':
@@ -410,6 +414,11 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                       },
                       itemBuilder: (context) => [
                         PopupMenuItem(value: 'terminal', child: Text(t('打开终端', 'Open terminal'))),
+                        if (!profile.useTmux)
+                          PopupMenuItem(
+                            value: 'tmux',
+                            child: Text(t('用 tmux 打开终端', 'Open terminal with tmux')),
+                          ),
                         PopupMenuItem(value: 'run', child: Text(t('运行脚本…', 'Run a script…'))),
                         PopupMenuItem(value: 'edit', child: Text(t('编辑', 'Edit'))),
                         PopupMenuItem(value: 'key', child: Text(t('查看公钥', 'Show public key'))),
