@@ -24,7 +24,7 @@ class SshProfile {
     this.authType = SshAuthType.password,
     this.remoteDir = defaultRemoteDir,
     this.pythonCommand = defaultPythonCommand,
-    this.useTmux = true,
+    this.useTmux = false,
     this.tmuxSession = kDefaultTmuxSession,
   });
 
@@ -43,7 +43,7 @@ class SshProfile {
       remoteDir: (json['remoteDir'] as String?) ?? defaultRemoteDir,
       pythonCommand:
           (json['pythonCommand'] as String?) ?? defaultPythonCommand,
-      useTmux: json['useTmux'] is bool ? json['useTmux'] as bool : true,
+      useTmux: json['useTmux'] is bool ? json['useTmux'] as bool : false,
       tmuxSession: tmux is String && isValidTmuxSessionName(tmux)
           ? tmux
           : kDefaultTmuxSession,
@@ -66,12 +66,29 @@ class SshProfile {
   /// Command used to start Python on the remote side, e.g. `python3`.
   final String pythonCommand;
 
-  /// Run the interactive shell inside tmux on the server, so that what runs
-  /// there survives a dropped connection and a reconnect picks it up again.
+  /// Run the interactive shell (and script runs) inside tmux on the server, so
+  /// that what runs there survives a dropped connection and a reconnect picks
+  /// it up again. Off by default: it needs tmux on the server and changes how
+  /// the terminal behaves (tmux's own scrolling and key prefix).
   final bool useTmux;
 
   /// Base name of the tmux session (see [isValidTmuxSessionName]).
   final String tmuxSession;
+
+  /// The same host with other tmux settings, for one terminal that is opened
+  /// with tmux without changing what is saved.
+  SshProfile copyWith({bool? useTmux, String? tmuxSession}) => SshProfile(
+        id: id,
+        name: name,
+        host: host,
+        username: username,
+        port: port,
+        authType: authType,
+        remoteDir: remoteDir,
+        pythonCommand: pythonCommand,
+        useTmux: useTmux ?? this.useTmux,
+        tmuxSession: tmuxSession ?? this.tmuxSession,
+      );
 
   String get endpoint => '$username@$host${port == 22 ? '' : ':$port'}';
 

@@ -83,19 +83,19 @@ void main() {
       username: 'u',
     );
 
-    test('tmux is on by default', () {
-      expect(base.useTmux, isTrue);
+    test('tmux is off by default', () {
+      expect(base.useTmux, isFalse);
       expect(base.tmuxSession, kDefaultTmuxSession);
     });
 
     test('the settings survive JSON', () {
       final json = <String, Object?>{
         ...base.toJson(),
-        'useTmux': false,
+        'useTmux': true,
         'tmuxSession': 'jobs',
       };
       final back = SshProfile.fromJson(Map<String, dynamic>.from(json));
-      expect(back.useTmux, isFalse);
+      expect(back.useTmux, isTrue);
       expect(back.tmuxSession, 'jobs');
     });
 
@@ -105,8 +105,18 @@ void main() {
         'tmuxSession': 'a;rm -rf',
         'useTmux': 'yes',
       });
-      expect(back.useTmux, isTrue);
+      expect(back.useTmux, isFalse);
       expect(back.tmuxSession, kDefaultTmuxSession);
+    });
+
+    test('a copy with tmux on leaves the saved profile alone', () {
+      final once = base.copyWith(useTmux: true);
+      expect(once.useTmux, isTrue);
+      expect(base.useTmux, isFalse);
+      expect(once.id, base.id);
+      expect(once.host, base.host);
+      expect(once.tmuxSession, base.tmuxSession);
+      expect(base.copyWith(tmuxSession: 'x').tmuxSession, 'x');
     });
   });
 
