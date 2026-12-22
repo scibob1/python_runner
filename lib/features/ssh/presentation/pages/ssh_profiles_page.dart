@@ -15,6 +15,7 @@ import '../python_run_dialogs.dart';
 import '../ssh_dialogs.dart';
 import '../ssh_text.dart';
 import '../terminal_mode_dialog.dart';
+import 'debian_files_page.dart';
 import 'ssh_profile_edit_page.dart';
 import 'terminal_hub_page.dart';
 import 'terminal_logs_page.dart';
@@ -251,7 +252,7 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
               ),
               PopupMenuItem(
                 value: 'localDir',
-                child: Text(t('本机 Shell 启动目录…', 'Local shell start directory…')),
+                child: Text(t('Shell 启动目录…', 'Shell start directory…')),
               ),
               PopupMenuItem(
                 value: 'debianSettings',
@@ -354,6 +355,23 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                     onPressed: () => showDebianRuntimeSettingsDialog(context),
                   ),
                   onTap: _openDebian,
+                ),
+                ListTile(
+                  leading: const Icon(Icons.folder_copy_outlined),
+                  title: Text(t('Debian 文件', 'Debian files')),
+                  subtitle: Text(
+                    t(
+                      '上传手机里的文件到 Debian，或把 Debian 里的文件导出、分享',
+                      'Upload files from the phone into Debian, or export and share files from it',
+                    ),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const DebianFilesPage(),
+                    ),
+                  ),
                 ),
                 ListTile(
                   leading: const Icon(Icons.fact_check_outlined),

@@ -23,6 +23,8 @@ dependencies:
   re_highlight: ^0.0.3
   # 文件选择器
   file_picker: ^11.0.2
+  # 系统分享（Debian 文件页）
+  share_plus: ^12.0.1
   # 本地配置存储
   shared_preferences: ^2.5.5
   flutter_secure_storage: ^10.3.4
