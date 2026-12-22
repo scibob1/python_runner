@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import '../local_shell_prefs.dart';
 import '../proot_debug_prefs.dart';
 import 'apt_defaults.dart';
 import 'debian_shell_support.dart';
@@ -14,10 +15,13 @@ class DebianShellBridge {
   );
 
   /// Builds the proot command line and environment of a new interactive shell.
+  /// Without [workingDir] it starts in the saved Debian start directory.
   Future<DebianShellLaunch> prepare({String? workingDir}) async {
     final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
       'prepareLinuxLikeShell',
-      <String, Object?>{'workingDir': workingDir},
+      <String, Object?>{
+        'workingDir': workingDir ?? await LocalShellPrefs.loadDebianStartDir(),
+      },
     );
     if (raw == null) {
       throw StateError('The native side returned no launch description');
