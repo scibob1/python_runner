@@ -75,7 +75,7 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
         ),
       ShimBuildStatus.noGcc => t(
           'Debian 里没有 gcc。打开 Debian 终端，在右上角菜单选“安装软件包…”，安装 gcc libc6-dev，然后回来再点编译。',
-          'Debian has no gcc. Open a Debian terminal, choose \"Install packages…\" in the top-right menu, install gcc libc6-dev, then build again.',
+          'Debian has no gcc. Open a Debian terminal, choose "Install packages…" in the top-right menu, install gcc libc6-dev, then build again.',
         ),
       ShimBuildStatus.failed => t('编译失败。', 'The build failed.'),
       ShimBuildStatus.busy => t(
