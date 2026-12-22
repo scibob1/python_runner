@@ -12,6 +12,7 @@ import 'reconnect_backoff.dart';
 import 'ssh_log_safety.dart';
 import 'terminal_locale.dart';
 import 'terminal_session.dart';
+import 'tmux_exit.dart';
 
 /// Window size changes are sent to the server after this quiet time. The
 /// on-screen keyboard resizes the terminal several times while it slides in,
@@ -36,6 +37,9 @@ const int kProbeFailuresToDrop = 2;
 /// delays start from the beginning again.
 const Duration kStableAfter = Duration(seconds: 30);
 
+/// How much of the newest output is kept to read tmux's parting message from.
+const int kRecentOutputChars = 600;
+
 /// A script that is uploaded and run instead of opening a login shell.
 class SshRemoteTask {
   const SshRemoteTask({required this.fileName, required this.content});
@@ -53,7 +57,7 @@ class SshRemoteTask {
 /// second time). The session is reconnected automatically (with growing,
 /// randomised delays) when the connection was lost while the app was away or
 /// broke with an error, and never when the user or the server ended the shell
-/// on purpose.
+/// on purpose. When tmux ends the connection itself, the screen says why.
 ///
 /// What is written to the log about the connection is the user name only; the
 /// server's name and address, the port and everything about the login stay on
@@ -99,6 +103,7 @@ class SshSession extends TerminalSession {
   bool _autoAttempt = false;
   bool _probing = false;
   int _probeFailures = 0;
+  String _recent = '';
 
   /// Whether the script run was started on the server already, so that an
   /// automatic reconnect attaches to it instead of uploading and starting it
@@ -110,10 +115,6 @@ class SshSession extends TerminalSession {
 
   /// The tmux session this tab uses on the server.
   String get tmuxSessionName => tmuxSessionFor(profile.tmuxSession, tmuxSlot);
-
-  /// Whether this tab still counts as using its tmux session: it is open, or
-  /// it is waiting to reconnect.
-  bool get holdsSlot => isAlive || _recovering;
 
   Future<void> _teardown() async {
     terminal.onOutput = null;
@@ -147,6 +148,7 @@ class SshSession extends TerminalSession {
     setStatus(TerminalSessionStatus.connecting);
     await _teardown();
     if (generation != _generation) return;
+    _recent = '';
 
     // The screen may name the server; the log only says who connects.
     info(
@@ -352,16 +354,24 @@ class SshSession extends TerminalSession {
     );
   }
 
+  void _receive(String chunk) {
+    final joined = '$_recent$chunk';
+    _recent = joined.length > kRecentOutputChars
+        ? joined.substring(joined.length - kRecentOutputChars)
+        : joined;
+    emit(chunk);
+  }
+
   void _attach(SSHSession session, int generation) {
     _session = session;
     _outSub = session.stdout
         .cast<List<int>>()
         .transform(const Utf8Decoder(allowMalformed: true))
-        .listen(emit);
+        .listen(_receive);
     _errSub = session.stderr
         .cast<List<int>>()
         .transform(const Utf8Decoder(allowMalformed: true))
-        .listen(emit);
+        .listen(_receive);
     terminal.onOutput = (data) => _write(filter.apply(data), 'human');
     terminal.onResize = (width, height, pixelWidth, pixelHeight) {
       _resizeTimer?.cancel();
@@ -429,6 +439,40 @@ class SshSession extends TerminalSession {
     }
   }
 
+  /// Says on the screen why a tmux connection was closed, and what the person
+  /// can do about it.
+  void _explainTmuxExit() {
+    final exit = parseTmuxExit(_recent);
+    final text = switch (exit?.kind) {
+      TmuxExitKind.detached => tr(
+          '[tmux 已脱离，服务器上的程序仍在运行。原因可能是：按了 Ctrl+B 再按 d；或另一个标签/设备接入了同一个会话，把这里挤下线。点右上角刷新可重新接入（会把正在用这个会话的其它客户端挤下线）]',
+          '[tmux detached; what runs on the server is still running. Either Ctrl+B then d was pressed, or another tab or device attached to the same session and pushed this one out. Tap refresh to attach again (that pushes out any other client using the session)]',
+        ),
+      TmuxExitKind.exited => tr(
+          '[tmux 会话已结束：里面的程序都退出了，所以不会自动重连]',
+          '[The tmux session has ended: everything in it exited, so there is no automatic reconnect]',
+        ),
+      TmuxExitKind.serverLost => tr(
+          '[服务器上的 tmux 进程没了（被杀、内存不足或服务器重启），里面的程序也一起结束了。点刷新会新建会话]',
+          '[The tmux server on the machine is gone (killed, out of memory or restarted), and what ran in it too. Refresh starts a new session]',
+        ),
+      TmuxExitKind.terminated => tr(
+          '[tmux 客户端被终止。点刷新重新接入]',
+          '[The tmux client was terminated. Tap refresh to attach again]',
+        ),
+      TmuxExitKind.notFound => tr(
+          '[要接回的 tmux 会话已不存在（里面的程序已经结束）。点刷新会重新开始]',
+          '[The tmux session to attach to no longer exists (what ran in it has ended). Refresh starts over]',
+        ),
+      null => tr(
+          '[连接被关闭，没有看到 tmux 的退出信息；服务器上的会话可能还在，点刷新重新接入]',
+          '[The connection was closed without a message from tmux; the session may still be on the server, tap refresh to attach again]',
+        ),
+    };
+    info(text);
+    logger.event('session', 'tmux exit', detail: exit?.kind.name ?? 'no message');
+  }
+
   Future<void> _watch(SSHSession session, int generation) async {
     Object? failure;
     try {
@@ -450,7 +494,10 @@ class SshSession extends TerminalSession {
           '${seconds == null ? '' : ' after ${seconds}s'}',
     );
     setStatus(TerminalSessionStatus.closed, 'ended');
-    if (failure == null) _recovering = false;
+    if (failure == null) {
+      _recovering = false;
+      if (_tmux) _explainTmuxExit();
+    }
     // A script run outside tmux is over when its connection is.
     if (task != null && !_tmux) return;
     if (droppedWhileAway) {

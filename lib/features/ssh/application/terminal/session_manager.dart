@@ -124,17 +124,18 @@ class TerminalSessionManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The lowest tab number of [profile] that no other open tab of it uses. A
-  /// tab keeps its number (and so its tmux session on the server) when it
-  /// reconnects, and the first tab always gets the same session, also after the
-  /// app was restarted.
+  /// The lowest tab number of [profile] that no other tmux tab of it has. A
+  /// tab keeps its number (and so its tmux session on the server) as long as
+  /// it exists, also while it is disconnected, so that reconnecting it cannot
+  /// push out a newer tab. Plain tabs use no tmux session and take no number:
+  /// the first tmux tab gets the same session after the app was restarted.
   int _freeTmuxSlot(SshProfile profile) {
     final used = <int>{
       for (final session in _sessions)
         if (session is SshSession &&
             session.task == null &&
-            session.profile.id == profile.id &&
-            session.holdsSlot)
+            session.profile.useTmux &&
+            session.profile.id == profile.id)
           session.tmuxSlot,
     };
     var slot = 1;
@@ -152,7 +153,7 @@ class TerminalSessionManager extends ChangeNotifier {
         id: 'ssh-$n',
         profile: profile,
         task: task,
-        tmuxSlot: task == null ? _freeTmuxSlot(profile) : 1,
+        tmuxSlot: task == null && profile.useTmux ? _freeTmuxSlot(profile) : 1,
       ),
     );
   }

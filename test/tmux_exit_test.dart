@@ -24,6 +24,14 @@ void main() {
     expect(parseTmuxExit('[lost server]')!.kind, TmuxExitKind.serverLost);
   });
 
+  test('an attach that found nothing', () {
+    expect(
+      parseTmuxExit("can't find session: run-x\r\n")!.kind,
+      TmuxExitKind.notFound,
+    );
+    expect(parseTmuxExit('no sessions')!.kind, TmuxExitKind.notFound);
+  });
+
   test('control sequences around the message do not matter', () {
     final exit = parseTmuxExit(
       '\x1b[?1049l\x1b[23;0;0t\x1b[?25h[detached (from session job-2)]\r\n',

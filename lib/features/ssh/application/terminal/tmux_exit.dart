@@ -18,6 +18,10 @@ enum TmuxExitKind {
 
   /// `[terminated]`: the client was told to stop.
   terminated,
+
+  /// `can't find session` / `no sessions`: an attach found nothing to attach
+  /// to.
+  notFound,
 }
 
 class TmuxExit {
@@ -30,7 +34,7 @@ class TmuxExit {
 }
 
 final RegExp _marker = RegExp(
-  r'\[(detached(?: \(from session ([^)\s]+)\))?|exited|server exited unexpectedly|lost server|terminated)\]',
+  r"\[(detached(?: \(from session ([^)\s]+)\))?|exited|server exited unexpectedly|lost server|terminated)\]|can't find session|no sessions",
 );
 
 /// What tmux said when its client ended, read from the last output of the
@@ -40,7 +44,8 @@ TmuxExit? parseTmuxExit(String recentOutput) {
   final matches = _marker.allMatches(stripAnsi(recentOutput)).toList();
   if (matches.isEmpty) return null;
   final match = matches.last;
-  final word = match.group(1)!;
+  final word = match.group(1);
+  if (word == null) return const TmuxExit(TmuxExitKind.notFound);
   if (word.startsWith('detached')) {
     return TmuxExit(TmuxExitKind.detached, match.group(2));
   }
