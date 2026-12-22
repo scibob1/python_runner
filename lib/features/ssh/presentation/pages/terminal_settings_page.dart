@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../application/proot_debug_prefs.dart';
 import '../../application/terminal/guest_exec_shim.dart';
+import '../../application/terminal/guest_exec_shim_build.dart';
 import '../../application/terminal_mode_prefs.dart';
 import '../ssh_text.dart';
 
@@ -24,6 +24,7 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
   ProotDebugLevel _debug = ProotDebugLevel.off;
   bool _shimInstalled = false;
   bool _loaded = false;
+  ShimBuildProgress? _build;
 
   @override
   void initState() {
@@ -45,6 +46,72 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
       _shimInstalled = shim;
       _loaded = true;
     });
+  }
+
+  Future<void> _buildShim() async {
+    await GuestExecShim.ensureSource();
+    await GuestExecShimBuilder().build((progress) {
+      if (mounted) setState(() => _build = progress);
+    });
+    final installed = await GuestExecShim.isInstalled();
+    if (mounted) setState(() => _shimInstalled = installed);
+  }
+
+  List<Widget> _shimBuild(SshText t) {
+    final progress = _build;
+    final building = progress?.status == ShimBuildStatus.building;
+    final attempt = progress?.attempt ?? 0;
+    final message = switch (progress?.status) {
+      null => '',
+      ShimBuildStatus.building => attempt == 0
+          ? t('正在启动 Debian …', 'Starting Debian …')
+          : t(
+              '正在编译（第 $attempt/$kShimBuildAttempts 次尝试）…',
+              'Compiling (attempt $attempt/$kShimBuildAttempts) …',
+            ),
+      ShimBuildStatus.done => t(
+          '编译完成，新开的 Debian 终端会启用。',
+          'Built; new Debian terminals use it.',
+        ),
+      ShimBuildStatus.noGcc => t(
+          'Debian 里没有 gcc。打开 Debian 终端，在右上角菜单选“安装软件包…”，安装 gcc libc6-dev，然后回来再点编译。',
+          'Debian has no gcc. Open a Debian terminal, choose \"Install packages…\" in the top-right menu, install gcc libc6-dev, then build again.',
+        ),
+      ShimBuildStatus.failed => t('编译失败。', 'The build failed.'),
+      ShimBuildStatus.busy => t(
+          '上一次编译还没结束，请稍后再进这个页面。',
+          'A build is still running; open this page again later.',
+        ),
+    };
+    final detail = progress?.detail ?? '';
+    return [
+      const SizedBox(height: 8),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: FilledButton.tonalIcon(
+          icon: const Icon(Icons.build, size: 16),
+          label: Text(
+            _shimInstalled
+                ? t('重新编译', 'Rebuild')
+                : t('一键编译', 'Build now'),
+          ),
+          onPressed: building ? null : () => unawaited(_buildShim()),
+        ),
+      ),
+      if (building) ...[
+        const SizedBox(height: 8),
+        const LinearProgressIndicator(),
+      ],
+      if (message.isNotEmpty) ...[
+        const SizedBox(height: 4),
+        _note(message),
+      ],
+      if (detail.isNotEmpty)
+        SelectableText(
+          detail,
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+        ),
+    ];
   }
 
   Widget _radio(bool selected) => Icon(
@@ -172,27 +239,11 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                           'Status: installed; new Debian terminals use it. To turn it off: rm ${GuestExecShim.guestLibraryPath}',
                         )
                       : t(
-                          '状态：未安装。在 Debian 终端里运行下面这一行，编译一次（Debian 里要有 gcc）：',
-                          'Status: not installed. Run this line once in a Debian terminal (Debian needs gcc):',
+                          '状态：未安装。点下面的按钮编译一次（Debian 里要有 gcc）。',
+                          'Status: not installed. Build it once with the button below (Debian needs gcc).',
                         ),
                 ),
-                if (!_shimInstalled) ...[
-                  const SizedBox(height: 4),
-                  const SelectableText(
-                    GuestExecShim.compileCommand,
-                    style: TextStyle(fontFamily: 'monospace', fontSize: 12),
-                  ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      icon: const Icon(Icons.copy, size: 16),
-                      label: Text(t('复制命令', 'Copy the command')),
-                      onPressed: () => Clipboard.setData(
-                        const ClipboardData(text: GuestExecShim.compileCommand),
-                      ),
-                    ),
-                  ),
-                ],
+                ..._shimBuild(t),
                 _section(
                   t('排查用：proot 调试信息', 'Troubleshooting: proot debug output'),
                 ),
