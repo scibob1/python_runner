@@ -70,6 +70,15 @@ class DebianShellLaunch {
     );
   }
 
+  /// proot up to the guest shell, which then runs [script] and ends.
+  List<String> scriptCommand(String script) {
+    final index = command.indexOf(shell);
+    if (shell.isEmpty || index <= 0) {
+      throw StateError('The guest shell is not in the launch command');
+    }
+    return <String>[...command.sublist(0, index + 1), '-c', script];
+  }
+
   String get executable => command.first;
 
   List<String> get arguments => command.sublist(1);
