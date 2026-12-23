@@ -17,6 +17,7 @@ import '../ssh_text.dart';
 import '../terminal_mode_dialog.dart';
 import 'debian_files_page.dart';
 import 'ssh_profile_edit_page.dart';
+import 'ssh_upload_page.dart';
 import 'terminal_hub_page.dart';
 import 'terminal_logs_page.dart';
 
@@ -151,7 +152,7 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
     if (line == null) {
       _toast(
         t(
-          '这个主机没有可读取的私钥，请编辑后粘贴或生成',
+          '这个主机没有可读取的私钥，请编辑后粘贴或生成一个',
           'This host has no readable private key. Edit it to paste or generate one.',
         ),
       );
@@ -420,6 +421,13 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                             _openTerminal(profile);
                           case 'tmux':
                             _openTerminal(profile.copyWith(useTmux: true));
+                          case 'upload':
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) => SshUploadPage(profile: profile),
+                              ),
+                            );
                           case 'run':
                             _runScript(profile);
                           case 'edit':
@@ -437,6 +445,7 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                             value: 'tmux',
                             child: Text(t('用 tmux 打开终端', 'Open terminal with tmux')),
                           ),
+                        PopupMenuItem(value: 'upload', child: Text(t('上传文件…', 'Upload files…'))),
                         PopupMenuItem(value: 'run', child: Text(t('运行脚本…', 'Run a script…'))),
                         PopupMenuItem(value: 'edit', child: Text(t('编辑', 'Edit'))),
                         PopupMenuItem(value: 'key', child: Text(t('查看公钥', 'Show public key'))),

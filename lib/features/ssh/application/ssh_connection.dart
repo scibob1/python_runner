@@ -161,6 +161,9 @@ class SshConnection {
     );
   }
 
+  /// The file transfer channel of this connection; closed with it.
+  Future<SftpClient> openSftp() => _ready.sftp();
+
   /// Runs [command] and feeds [content] to its stdin (used to upload a file).
   Future<void> uploadText(String command, String content) async {
     final session = await _ready.execute(command);
