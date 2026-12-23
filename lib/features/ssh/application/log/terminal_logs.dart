@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'log_record.dart';
+import 'log_redaction.dart';
 import 'segmented_log_store.dart';
 
 /// The three on-disk logs (terminal, AI conversation, AI operations).
@@ -49,7 +50,7 @@ class TerminalLogs {
     await prefs.setBool(_recordTerminalKey, value);
   }
 
-  /// Queues [record] for [channel]. Never throws.
+  /// Queues [record] for [channel], without tokens and passwords. Never throws.
   void add(LogChannel channel, LogRecord record) {
     if (channel == LogChannel.terminal && !_recordTerminal) return;
     unawaited(_add(channel, record));
@@ -57,7 +58,21 @@ class TerminalLogs {
 
   Future<void> _add(LogChannel channel, LogRecord record) async {
     if (!await _ensureReady()) return;
-    _stores[channel]?.append(record);
+    _stores[channel]?.append(_redacted(record));
+  }
+
+  LogRecord _redacted(LogRecord record) {
+    final detail = record.d;
+    return LogRecord(
+      t: record.t,
+      k: record.k,
+      s: redactSecrets(record.s),
+      sid: record.sid,
+      a: record.a,
+      i: record.i,
+      d: detail == null ? null : redactSecrets(detail),
+      x: record.x,
+    );
   }
 
   /// The store of [channel], or null when the logs cannot be opened.

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:python_runner/services/native_bridge.dart';
 
 import '../../application/log/command_groups.dart';
+import '../../application/log/log_markdown.dart';
 import '../../application/log/log_record.dart';
 import '../../application/log/segmented_log_store.dart';
 import '../../application/log/terminal_logs.dart';
@@ -72,13 +73,23 @@ class _TerminalLogsPageState extends State<TerminalLogsPage>
   Future<void> _export() async {
     final t = SshText.of(context);
     final channel = _channel;
-    final jsonl = await showDialog<bool>(
+    final format = await showDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: Text(t('导出${_label(t, channel)}日志', 'Export ${_label(t, channel)} log')),
         children: [
+          if (channel == LogChannel.terminal)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, 'md'),
+              child: Text(
+                t(
+                  'Markdown（按命令整理；选了会话就只导出该会话）',
+                  'Markdown (by command; only the selected session, if one is selected)',
+                ),
+              ),
+            ),
           SimpleDialogOption(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx, 'log'),
             child: Text(
               t(
                 '可读文本（按当前详略级别）',
@@ -87,7 +98,7 @@ class _TerminalLogsPageState extends State<TerminalLogsPage>
             ),
           ),
           SimpleDialogOption(
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () => Navigator.pop(ctx, 'jsonl'),
             child: Text(
               t(
                 'JSON Lines（完整详细、便于程序处理）',
@@ -98,17 +109,20 @@ class _TerminalLogsPageState extends State<TerminalLogsPage>
         ],
       ),
     );
-    if (jsonl == null || !mounted) return;
+    if (format == null || !mounted) return;
+    final jsonl = format == 'jsonl';
     final store = await TerminalLogs.instance.store(channel);
     if (store == null) {
       if (mounted) _toast(t('日志目录不可用', 'The log directory is not available'));
       return;
     }
-    final text = await store.exportText(
-      maxImportance: jsonl ? 2 : _level,
-      sessionId: _session[channel],
-      jsonl: jsonl,
-    );
+    final text = format == 'md'
+        ? logMarkdown(await _allRecords(store, _session[channel]))
+        : await store.exportText(
+            maxImportance: jsonl ? 2 : _level,
+            sessionId: _session[channel],
+            jsonl: jsonl,
+          );
     if (!mounted) return;
     if (text.trim().isEmpty) {
       _toast(t('没有可导出的内容', 'Nothing to export'));
@@ -118,8 +132,7 @@ class _TerminalLogsPageState extends State<TerminalLogsPage>
     try {
       final path = await NativeBridge().exportLog(
         text,
-        fileName:
-            'pyrunner_${channel.dirName}_$stamp.${jsonl ? 'jsonl' : 'log'}',
+        fileName: 'pyrunner_${channel.dirName}_$stamp.$format',
       );
       if (!mounted) return;
       _toast(
@@ -130,6 +143,25 @@ class _TerminalLogsPageState extends State<TerminalLogsPage>
     } catch (e) {
       if (mounted) _toast('$e');
     }
+  }
+
+  /// Newest first, at most 20000 records.
+  Future<List<LogRecord>> _allRecords(
+    SegmentedLogStore store,
+    String? sessionId,
+  ) async {
+    final records = <LogRecord>[];
+    while (records.length < 20000) {
+      final page = await store.readPage(
+        limit: 500,
+        beforeMicros: records.isEmpty ? null : records.last.t,
+        sessionId: sessionId,
+        maxImportance: 2,
+      );
+      records.addAll(page);
+      if (page.length < 500) break;
+    }
+    return records;
   }
 
   Future<void> _delete() async {
