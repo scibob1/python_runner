@@ -1,6 +1,9 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+
+import 'terminal/debian_files.dart';
 
 /// The few file operations an upload needs on the server.
 abstract class UploadTarget {
@@ -41,7 +44,7 @@ Future<void> ensureRemoteDir(UploadTarget target, String dir) async {
 }
 
 /// Uploads [data] into [dir] without replacing anything: a taken name gets
-/// " (1)", " (2)" and so on. The file gets its name only when complete.
+/// "_1", "_2" and so on. The file gets its name only when complete.
 /// Returns the path used.
 Future<String> uploadFile(
   UploadTarget target,
@@ -51,14 +54,11 @@ Future<String> uploadFile(
   void Function(int sent) onProgress,
 ) async {
   final safe = name.replaceAll('/', '_');
-  final dot = safe.lastIndexOf('.');
-  final stem = dot > 0 ? safe.substring(0, dot) : safe;
-  final extension = dot > 0 ? safe.substring(dot) : '';
   var path = '$dir/$safe';
   var n = 0;
   while (await target.exists(path)) {
     n++;
-    path = '$dir/$stem ($n)$extension';
+    path = '$dir/${numberedName(safe, n)}';
   }
   final partial = '$dir/.upload-${DateTime.now().microsecondsSinceEpoch}.part';
   try {
@@ -73,6 +73,75 @@ Future<String> uploadFile(
     rethrow;
   }
   return path;
+}
+
+/// One file or folder on the server.
+class RemoteEntry {
+  const RemoteEntry(this.name, {required this.isDir, this.size = 0});
+
+  final String name;
+  final bool isDir;
+  final int size;
+}
+
+/// The folder above the absolute path [dir].
+String remoteParent(String dir) {
+  final slash = dir.lastIndexOf('/');
+  return slash <= 0 ? '/' : dir.substring(0, slash);
+}
+
+String remoteChild(String dir, String name) =>
+    dir.endsWith('/') ? '$dir$name' : '$dir/$name';
+
+/// Folders first, then files, each by name.
+Future<List<RemoteEntry>> listRemote(SftpClient sftp, String dir) async {
+  final entries = <RemoteEntry>[
+    for (final item in await sftp.listdir(dir))
+      if (item.filename != '.' && item.filename != '..')
+        RemoteEntry(
+          item.filename,
+          isDir: item.attr.isDirectory,
+          size: item.attr.size ?? 0,
+        ),
+  ];
+  entries.sort((a, b) {
+    if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
+    return a.name.compareTo(b.name);
+  });
+  return entries;
+}
+
+/// Saves [data] as [name] in the phone folder [dir] without replacing anything.
+/// The file gets its name only when complete.
+Future<File> saveDownload(
+  Stream<List<int>> data,
+  String dir,
+  String name,
+) async {
+  await Directory(dir).create(recursive: true);
+  final safe = name.replaceAll('/', '_');
+  final partial = File(
+    '$dir/.download-${DateTime.now().microsecondsSinceEpoch}.part',
+  );
+  try {
+    final sink = partial.openWrite();
+    try {
+      await sink.addStream(data);
+    } finally {
+      await sink.close();
+    }
+    var path = '$dir/$safe';
+    var n = 0;
+    while (await FileSystemEntity.type(path, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      n++;
+      path = '$dir/${numberedName(safe, n)}';
+    }
+    return await partial.rename(path);
+  } catch (_) {
+    if (await partial.exists()) await partial.delete();
+    rethrow;
+  }
 }
 
 class SftpUploadTarget implements UploadTarget {

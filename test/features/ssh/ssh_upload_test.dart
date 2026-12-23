@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -48,7 +49,7 @@ void main() {
           (_) {},
         );
     expect(await send(), 'work/in/a.py');
-    expect(await send(), 'work/in/a (1).py');
+    expect(await send(), 'work/in/a_1.py');
 
     server.failWrite = true;
     var failed = false;
@@ -59,5 +60,20 @@ void main() {
     }
     expect(failed, true);
     expect(server.paths.length, 4);
+  });
+
+  test('downloads never replace a file', () async {
+    final temp = await Directory.systemTemp.createTemp('ssh_download');
+    try {
+      Future<File> save() =>
+          saveDownload(Stream.value(<int>[1, 2]), temp.path, 'b');
+      expect((await save()).path, '${temp.path}/b');
+      expect((await save()).path, '${temp.path}/b_1');
+      expect(temp.listSync().length, 2);
+      expect(remoteParent('/root/a'), '/root');
+      expect(remoteParent('/root'), '/');
+    } finally {
+      await temp.delete(recursive: true);
+    }
   });
 }

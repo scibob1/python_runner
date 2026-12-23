@@ -38,19 +38,24 @@ Future<List<DebianEntry>> listDebianDir(String dir) async {
   return entries;
 }
 
+/// [name] with `_n` before its extension: `a.sh` becomes `a_1.sh`. No spaces or
+/// brackets, so the name needs no quoting in a shell.
+String numberedName(String name, int n) {
+  final dot = name.lastIndexOf('.');
+  if (dot <= 0) return '${name}_$n';
+  return '${name.substring(0, dot)}_$n${name.substring(dot)}';
+}
+
 /// Copies [source] into [dir] as [name] without replacing anything: a taken name
-/// gets " (1)", " (2)" and so on. The file appears only when complete.
+/// gets "_1", "_2" and so on. The file appears only when complete.
 Future<File> copyWithoutOverwrite(File source, String dir, String name) async {
   await Directory(dir).create(recursive: true);
-  final dot = name.lastIndexOf('.');
-  final stem = dot > 0 ? name.substring(0, dot) : name;
-  final extension = dot > 0 ? name.substring(dot) : '';
   var target = '$dir/$name';
   var n = 0;
   while (await FileSystemEntity.type(target, followLinks: false) !=
       FileSystemEntityType.notFound) {
     n++;
-    target = '$dir/$stem ($n)$extension';
+    target = '$dir/${numberedName(name, n)}';
   }
   final partial = File('$target.part');
   try {

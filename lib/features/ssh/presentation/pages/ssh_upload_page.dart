@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dartssh2/dartssh2.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
@@ -10,8 +11,10 @@ import '../../application/ssh_upload.dart';
 import '../../domain/ssh_profile.dart';
 import '../ssh_text.dart';
 
-/// Sends files from this phone to a folder on an SSH host. It uses its own
-/// connection and writes nothing to the logs.
+const String _downloadDir = '/sdcard/Download/PythonRunner/ssh_download';
+
+/// Moves files between this phone and an SSH host. It uses its own connection
+/// and writes nothing to the logs.
 class SshUploadPage extends StatefulWidget {
   const SshUploadPage({super.key, required this.profile});
 
@@ -25,6 +28,11 @@ class _SshUploadPageState extends State<SshUploadPage> {
   late final TextEditingController _dir =
       TextEditingController(text: widget.profile.remoteDir);
   SshConnection? _connection;
+  SftpClient? _sftp;
+
+  /// The server folder being browsed, as an absolute path.
+  String? _listed;
+  List<RemoteEntry> _entries = const <RemoteEntry>[];
   bool _busy = false;
   bool _cancelled = false;
   double? _progress;
@@ -90,6 +98,66 @@ class _SshUploadPageState extends State<SshUploadPage> {
     return accepted ?? false;
   }
 
+  /// The file channel, reusing the open connection while it still answers.
+  Future<SftpClient> _open() async {
+    final t = SshText.of(context);
+    final open = _sftp;
+    if (open != null && await (_connection?.isAlive() ?? Future.value(false))) {
+      return open;
+    }
+    _connection?.close();
+    _sftp = null;
+    final connection = SshConnection(widget.profile);
+    _connection = connection;
+    _show(t('正在连接…', 'Connecting…'));
+    final secrets =
+        await SshProfileStore.instance.loadSecrets(widget.profile.id);
+    await connection.connect(
+      secrets: secrets,
+      askPassword: () => _askSecret(t('输入密码', 'Enter the password')),
+      askPassphrase: () =>
+          _askSecret(t('输入私钥口令', 'Enter the key passphrase')),
+      confirmHostKey: _confirmHostKey,
+    );
+    if (_cancelled) throw const SshCancelled();
+    return _sftp = await connection.openSftp();
+  }
+
+  /// Runs [work] on the file channel with progress, cancel and error display.
+  Future<void> _transfer(Future<void> Function(SftpClient sftp) work) async {
+    final t = SshText.of(context);
+    setState(() {
+      _busy = true;
+      _cancelled = false;
+    });
+    try {
+      await work(await _open());
+    } on SshCancelled {
+      _show(t('已取消', 'Cancelled'));
+    } catch (e) {
+      _show(
+        _cancelled ? t('已取消', 'Cancelled') : t('失败：$e', 'Failed: $e'),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _progress = null;
+        });
+      }
+    }
+  }
+
+  void Function(int) _progressOf(String name, int size) {
+    var shown = 0;
+    return (done) {
+      final percent = size == 0 ? 100 : done * 100 ~/ size;
+      if (percent == shown) return;
+      shown = percent;
+      _show('$name  $percent%', percent / 100);
+    };
+  }
+
   Future<void> _upload() async {
     final t = SshText.of(context);
     final picked = await FilePicker.pickFiles(
@@ -97,26 +165,9 @@ class _SshUploadPageState extends State<SshUploadPage> {
       withData: false,
     );
     if (picked == null || !mounted) return;
-    setState(() {
-      _busy = true;
-      _cancelled = false;
-      _done.clear();
-    });
-    final connection = SshConnection(widget.profile);
-    _connection = connection;
-    try {
-      _show(t('正在连接…', 'Connecting…'));
-      final secrets =
-          await SshProfileStore.instance.loadSecrets(widget.profile.id);
-      await connection.connect(
-        secrets: secrets,
-        askPassword: () => _askSecret(t('输入密码', 'Enter the password')),
-        askPassphrase: () =>
-            _askSecret(t('输入私钥口令', 'Enter the key passphrase')),
-        confirmHostKey: _confirmHostKey,
-      );
-      if (_cancelled) throw const SshCancelled();
-      final target = SftpUploadTarget(await connection.openSftp());
+    setState(_done.clear);
+    await _transfer((sftp) async {
+      final target = SftpUploadTarget(sftp);
       final dir = sftpDir(_dir.text);
       await ensureRemoteDir(target, dir);
       for (final file in picked.files) {
@@ -126,39 +177,47 @@ class _SshUploadPageState extends State<SshUploadPage> {
         final local = File(path);
         final size = await local.length();
         _show(file.name, 0);
-        var shown = 0;
         final remote = await uploadFile(
           target,
           dir,
           file.name,
           local.openRead().map(Uint8List.fromList),
-          (sent) {
-            final percent = size == 0 ? 100 : sent * 100 ~/ size;
-            if (percent == shown) return;
-            shown = percent;
-            _show('${file.name}  $percent%', percent / 100);
-          },
+          _progressOf(file.name, size),
         );
         if (mounted) setState(() => _done.add(remote));
       }
       _show(t('上传完成', 'Upload finished'));
-    } on SshCancelled {
-      _show(t('已取消', 'Cancelled'));
-    } catch (e) {
-      _show(
-        _cancelled
-            ? t('已取消', 'Cancelled')
-            : t('上传失败：$e', 'Upload failed: $e'),
-      );
-    } finally {
-      connection.close();
-      if (mounted) {
+    });
+  }
+
+  Future<void> _browse(String dir) => _transfer((sftp) async {
+        final absolute = await sftp.absolute(dir);
+        final entries = await listRemote(sftp, absolute);
+        if (!mounted) return;
         setState(() {
-          _busy = false;
-          _progress = null;
+          _listed = absolute;
+          _entries = entries;
+          _dir.text = absolute;
+          _status = '';
         });
+      });
+
+  Future<void> _download(String dir, RemoteEntry entry) async {
+    final t = SshText.of(context);
+    await _transfer((sftp) async {
+      _show(entry.name, 0);
+      final file = await sftp.open(remoteChild(dir, entry.name));
+      try {
+        final saved = await saveDownload(
+          file.read(onProgress: _progressOf(entry.name, entry.size)),
+          _downloadDir,
+          entry.name,
+        );
+        _show(t('已下载到 ${saved.path}', 'Downloaded to ${saved.path}'));
+      } finally {
+        await file.close();
       }
-    }
+    });
   }
 
   void _cancel() {
@@ -170,7 +229,7 @@ class _SshUploadPageState extends State<SshUploadPage> {
   Widget build(BuildContext context) {
     final t = SshText.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(t('上传文件', 'Upload files'))),
+      appBar: AppBar(title: Text(t('文件传输', 'File transfer'))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -210,6 +269,49 @@ class _SshUploadPageState extends State<SshUploadPage> {
               leading: const Icon(Icons.check),
               title: Text(path),
             ),
+          const Divider(),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => _browse(sftpDir(_dir.text)),
+            icon: const Icon(Icons.folder_open),
+            label: Text(t('浏览服务器文件（下载）', 'Browse the server (download)')),
+          ),
+          if (_listed case final listed?) ...[
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: IconButton(
+                icon: const Icon(Icons.arrow_upward),
+                tooltip: t('上一级', 'Up'),
+                onPressed: _busy || listed == '/'
+                    ? null
+                    : () => _browse(remoteParent(listed)),
+              ),
+              title: Text(listed),
+            ),
+            for (final entry in _entries)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  entry.isDir
+                      ? Icons.folder_outlined
+                      : Icons.insert_drive_file_outlined,
+                ),
+                title: Text(entry.name),
+                subtitle: entry.isDir
+                    ? null
+                    : Text('${(entry.size / 1024).toStringAsFixed(1)} KB'),
+                trailing: entry.isDir
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.download),
+                        tooltip: t('下载', 'Download'),
+                        onPressed:
+                            _busy ? null : () => _download(listed, entry),
+                      ),
+                onTap: _busy || !entry.isDir
+                    ? null
+                    : () => _browse(remoteChild(listed, entry.name)),
+              ),
+          ],
         ],
       ),
     );

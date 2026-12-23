@@ -12,12 +12,12 @@ void main() {
       final first = await copyWithoutOverwrite(source, dir, 'a.txt');
       final second = await copyWithoutOverwrite(source, dir, 'a.txt');
       expect(first.path, '$dir/a.txt');
-      expect(second.path, '$dir/a (1).txt');
+      expect(second.path, '$dir/a_1.txt');
 
       Link('$dir/link').createSync('/etc');
       Directory('$dir/z').createSync();
       final names = (await listDebianDir(dir)).map((e) => e.name).toList();
-      expect(names, ['z', 'a (1).txt', 'a.txt']);
+      expect(names, ['z', 'a.txt', 'a_1.txt']);
     } finally {
       await temp.delete(recursive: true);
     }
