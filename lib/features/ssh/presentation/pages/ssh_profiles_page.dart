@@ -152,7 +152,7 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
     if (line == null) {
       _toast(
         t(
-          '这个主机没有可读取的私钥，请编辑后粘贴或生成一个',
+          '这个主机没有可读取的私钥，请编辑后粘贴或生成',
           'This host has no readable private key. Edit it to paste or generate one.',
         ),
       );
@@ -445,7 +445,7 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                             value: 'tmux',
                             child: Text(t('用 tmux 打开终端', 'Open terminal with tmux')),
                           ),
-                        PopupMenuItem(value: 'upload', child: Text(t('上传文件…', 'Upload files…'))),
+                        PopupMenuItem(value: 'upload', child: Text(t('文件上传与下载…', 'Upload and download files…'))),
                         PopupMenuItem(value: 'run', child: Text(t('运行脚本…', 'Run a script…'))),
                         PopupMenuItem(value: 'edit', child: Text(t('编辑', 'Edit'))),
                         PopupMenuItem(value: 'key', child: Text(t('查看公钥', 'Show public key'))),

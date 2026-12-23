@@ -45,6 +45,13 @@ class HostKeyPrompt {
 typedef HostKeyConfirm = Future<bool> Function(HostKeyPrompt prompt);
 typedef SecretPrompt = Future<String?> Function();
 
+/// Asked of the server for terminals. In the C locale bash counts each byte of
+/// a prompt such as `└─#` as a column, wraps too early and overwrites the line.
+/// A server that does not accept the variable ignores the request.
+const Map<String, String> kSshTerminalEnvironment = <String, String>{
+  'LC_CTYPE': 'C.UTF-8',
+};
+
 /// One SSH connection to a [SshProfile].
 class SshConnection {
   SshConnection(this.profile);
@@ -150,6 +157,7 @@ class SshConnection {
   Future<SSHSession> openShell(int cols, int rows) {
     return _ready.shell(
       pty: SSHPtyConfig(type: 'xterm-256color', width: cols, height: rows),
+      environment: kSshTerminalEnvironment,
     );
   }
 
@@ -158,6 +166,7 @@ class SshConnection {
     return _ready.execute(
       command,
       pty: SSHPtyConfig(type: 'xterm-256color', width: cols, height: rows),
+      environment: kSshTerminalEnvironment,
     );
   }
 
