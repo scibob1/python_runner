@@ -36,12 +36,17 @@ String logMarkdown(List<LogRecord> newestFirst) {
       ..writeln();
     for (final group in groups) {
       final head = group.head;
+      if (group.kind == CommandGroupKind.output &&
+          group.outputText.isEmpty &&
+          group.inline.isEmpty) {
+        continue;
+      }
       switch (group.kind) {
         case CommandGroupKind.command:
           out
             ..writeln('## ${stamp(head)}')
             ..writeln();
-          block('\$ ${head.s}');
+          block(group.commandLine);
         case CommandGroupKind.output:
           out
             ..writeln('## ${stamp(head)}')
@@ -51,7 +56,7 @@ String logMarkdown(List<LogRecord> newestFirst) {
             ..writeln('- ${stamp(head)} ${head.s}')
             ..writeln();
       }
-      if (group.outputs.isNotEmpty) block(group.outputText);
+      if (group.outputText.isNotEmpty) block(group.outputText);
       for (final record in group.inline) {
         out
           ..writeln('- ${stamp(record)} ${record.s}')

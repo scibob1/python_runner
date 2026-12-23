@@ -1,4 +1,5 @@
 import 'log_record.dart';
+import 'shell_prompt.dart';
 
 enum CommandGroupKind {
   /// A command with the output it produced and what happened while it ran.
@@ -13,7 +14,16 @@ enum CommandGroupKind {
 
 /// A command and everything it printed, for reading the log by command.
 class CommandGroup {
-  CommandGroup._(this.kind, this.head);
+  CommandGroup._(this.kind, this.head, {this.prompt, this.symbol = r'$'});
+
+  /// The prompt the command was typed at, when the output before it showed one.
+  final String? prompt;
+
+  /// Stands for the prompt when none was seen: `#` for root, else `$`.
+  final String symbol;
+
+  /// The command with its prompt, as it looked in the terminal.
+  String get commandLine => '${prompt ?? symbol} ${head.s}';
 
   final CommandGroupKind kind;
 
@@ -48,9 +58,11 @@ class CommandGroup {
     return Duration(microseconds: last.t - head.t);
   }
 
-  /// All output text, in order.
-  String get outputText =>
-      outputs.map((record) => record.d ?? record.s).join('\n');
+  /// All output text, in order, without the prompts it ended in.
+  String get outputText => outputs
+      .map((record) => splitPrompt(record.d ?? record.s).body)
+      .where((body) => body.isNotEmpty)
+      .join('\n');
 
   int get outputLines {
     final text = outputText;
@@ -75,10 +87,28 @@ class CommandGroup {
 List<CommandGroup> groupByCommand(List<LogRecord> newestFirst) {
   final groups = <CommandGroup>[];
   final open = <String, CommandGroup>{};
+  final prompts = <String, String>{};
+  final symbols = <String, String>{};
   for (final record in newestFirst.reversed) {
+    if (record.k == 'out') {
+      final prompt = splitPrompt(record.d ?? record.s).prompt;
+      if (prompt != null) prompts[record.sid] = prompt;
+    } else if (record.s.startsWith('connected as ') ||
+        record.s.startsWith('opened ')) {
+      // A new shell: an older prompt of the same session no longer applies.
+      prompts.remove(record.sid);
+      final root = record.s.startsWith('connected as root') ||
+          record.s == 'opened debian shell';
+      symbols[record.sid] = root ? '#' : r'$';
+    }
     final current = open[record.sid];
     if (record.k == 'cmd' && record.s != '^C') {
-      final group = CommandGroup._(CommandGroupKind.command, record);
+      final group = CommandGroup._(
+        CommandGroupKind.command,
+        record,
+        prompt: prompts[record.sid],
+        symbol: symbols[record.sid] ?? r'$',
+      );
       open[record.sid] = group;
       groups.add(group);
     } else if (record.k == 'out') {

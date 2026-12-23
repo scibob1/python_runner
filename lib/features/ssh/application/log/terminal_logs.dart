@@ -21,6 +21,16 @@ class TerminalLogs {
   Future<bool>? _init;
   bool _recordTerminal = true;
 
+  /// Session numbers start again with every start of the app, so the terminal
+  /// log adds the start time: `ssh-1@1224-180312`.
+  final String _launch = _stamp(DateTime.now());
+
+  static String _stamp(DateTime t) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(t.month)}${two(t.day)}-'
+        '${two(t.hour)}${two(t.minute)}${two(t.second)}';
+  }
+
   /// Whether terminal input and output are written to the terminal log. The
   /// AI logs are always kept, because they are the audit trail.
   bool get recordTerminal => _recordTerminal;
@@ -58,16 +68,19 @@ class TerminalLogs {
 
   Future<void> _add(LogChannel channel, LogRecord record) async {
     if (!await _ensureReady()) return;
-    _stores[channel]?.append(_redacted(record));
+    final sid = channel == LogChannel.terminal && record.sid.isNotEmpty
+        ? '${record.sid}@$_launch'
+        : record.sid;
+    _stores[channel]?.append(_redacted(record, sid));
   }
 
-  LogRecord _redacted(LogRecord record) {
+  LogRecord _redacted(LogRecord record, String sid) {
     final detail = record.d;
     return LogRecord(
       t: record.t,
       k: record.k,
       s: redactSecrets(record.s),
-      sid: record.sid,
+      sid: sid,
       a: record.a,
       i: record.i,
       d: detail == null ? null : redactSecrets(detail),

@@ -122,7 +122,7 @@ class _CommandGroupTileState extends State<CommandGroupTile> {
                 if (isCommand) ...[
                   const SizedBox(height: 2),
                   SelectableText(
-                    '\$ ${head.s}',
+                    group.commandLine,
                     style: const TextStyle(
                       fontSize: 13,
                       fontFamily: 'monospace',

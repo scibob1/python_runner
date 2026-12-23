@@ -4,28 +4,16 @@ import 'package:flutter/widgets.dart';
 
 import 'terminal_session.dart';
 
-/// One-line description of an app lifecycle change for the session logs,
-/// e.g. `paused` or `resumed after 12s in background`.
-String lifecycleSummary(AppLifecycleState state, DateTime? leftAt, DateTime now) {
-  if (state == AppLifecycleState.resumed && leftAt != null) {
-    final seconds = now.difference(leftAt).inSeconds;
-    return 'resumed after ${seconds}s away';
-  }
-  return state.name;
-}
-
 /// A one-second timer that is late by at least this many seconds means the
 /// whole app was not running (the system froze it), not just the screen off.
 const int kFrozenGapSeconds = 3;
 
 String frozenSummary(int seconds) => 'app was frozen for about ${seconds}s';
 
-/// Writes app foreground/background changes into the logs of terminal sessions
-/// so that a dropped connection can be matched against the time spent away,
-/// and tells the sessions whether the app is in the foreground.
-/// While the app is in the background it also ticks once a second: a tick that
-/// comes late is logged as a freeze, which tells a frozen app apart from a
-/// network that was cut.
+/// Tells the sessions whether the app is in the foreground. While it is in the
+/// background a timer ticks once a second: a tick that comes late means the
+/// system froze the app, which is written into the SSH session logs because it
+/// explains a dropped connection.
 class TerminalLifecycleLog with WidgetsBindingObserver {
   TerminalLifecycleLog._(this._sessions);
 
@@ -35,7 +23,6 @@ class TerminalLifecycleLog with WidgetsBindingObserver {
   DateTime? _leftAt;
   DateTime? _lastTick;
   Timer? _ticker;
-  AppLifecycleState? _state;
 
   /// Registers once; safe to call again and safe without a Flutter binding.
   static void ensureInstalled(List<TerminalSession> Function() sessions) {
@@ -49,16 +36,9 @@ class TerminalLifecycleLog with WidgetsBindingObserver {
     }
   }
 
-  /// SSH sessions are always written to (their state tells why a connection
-  /// dropped); other sessions only while they are running.
-  void _log(String summary, {String? detail}) {
+  void _log(String summary) {
     for (final session in _sessions()) {
-      if (session.kind != 'ssh' && !session.isAlive) continue;
-      session.logger.event(
-        'lifecycle',
-        summary,
-        detail: detail ?? 'status=${session.status.name}',
-      );
+      if (session.kind == 'ssh') session.logger.event('lifecycle', summary);
     }
   }
 
@@ -86,7 +66,7 @@ class TerminalLifecycleLog with WidgetsBindingObserver {
     if (last == null) return;
     final gap = now.difference(last).inSeconds;
     if (gap >= kFrozenGapSeconds) {
-      _log(frozenSummary(gap), detail: 'state=${_state?.name ?? 'unknown'}');
+      _log(frozenSummary(gap));
     }
   }
 
@@ -94,8 +74,6 @@ class TerminalLifecycleLog with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final now = DateTime.now();
     final leftAt = _leftAt;
-    final summary = lifecycleSummary(state, leftAt, now);
-    _state = state;
     final foreground = state == AppLifecycleState.resumed;
     final sessions = List<TerminalSession>.of(_sessions());
     for (final session in sessions) {
@@ -108,7 +86,6 @@ class TerminalLifecycleLog with WidgetsBindingObserver {
       _leftAt ??= now;
       _startTicker(now);
     }
-    _log(summary);
     if (foreground && leftAt != null) {
       final away = now.difference(leftAt);
       for (final session in sessions) {
