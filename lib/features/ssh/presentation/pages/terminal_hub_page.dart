@@ -467,6 +467,7 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
     if (_isDebian(session)) {
       entries
         ..add(const PopupMenuDivider())
+        ..add(_item(t, 'startDir', '启动目录…', 'Start directory…'))
         ..add(_item(t, 'installPackage', '安装软件包…', 'Install packages…'))
         ..add(_item(t, 'repairInstall', '修复安装状态', 'Repair install state'));
     }
@@ -496,9 +497,21 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
     switch (value) {
       case 'startDir':
         final t = SshText.of(context);
-        final changed = await showLocalShellSettingsDialog(context);
+        final debian = _isDebian(session);
+        final changed = await showLocalShellSettingsDialog(
+          context,
+          forDebian: debian,
+        );
         if (!mounted) return;
-        if (changed && session != null) {
+        if (changed && debian) {
+          // A restart would kill whatever is running in the guest.
+          _toast(
+            t(
+              '启动目录已保存，新开的 Debian 终端生效',
+              'Start directory saved for new Debian terminals',
+            ),
+          );
+        } else if (changed && session != null) {
           _toast(
             t(
               '启动目录已保存，正在重启此终端',
