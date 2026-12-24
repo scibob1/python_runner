@@ -171,8 +171,12 @@ class _ShellDirChoice {
 }
 
 /// Lets the user pick where the local shell and Debian terminals start.
-/// Returns true when the local shell's setting changed.
-Future<bool> showLocalShellSettingsDialog(BuildContext context) async {
+/// [forDebian] opens it on the Debian setting. Returns true when the setting
+/// it was opened on changed.
+Future<bool> showLocalShellSettingsDialog(
+  BuildContext context, {
+  bool forDebian = false,
+}) async {
   final support = (await getApplicationSupportDirectory()).path;
   final local = await LocalShellPrefs.loadStartDir() ?? '';
   final debian = await LocalShellPrefs.loadDebianStartDir() ?? '';
@@ -184,12 +188,13 @@ Future<bool> showLocalShellSettingsDialog(BuildContext context) async {
       current: _ShellDirChoice(local, debian),
       supportDir: support,
       scriptDir: scriptDir,
+      forDebian: forDebian,
     ),
   );
   if (choice == null) return false;
   await LocalShellPrefs.saveStartDir(choice.local);
   await LocalShellPrefs.saveDebianStartDir(choice.debian);
-  return choice.local != local;
+  return forDebian ? choice.debian != debian : choice.local != local;
 }
 
 class _ShellSettingsDialog extends StatefulWidget {
@@ -197,11 +202,13 @@ class _ShellSettingsDialog extends StatefulWidget {
     required this.current,
     required this.supportDir,
     required this.scriptDir,
+    required this.forDebian,
   });
 
   final _ShellDirChoice current;
   final String supportDir;
   final String? scriptDir;
+  final bool forDebian;
 
   @override
   State<_ShellSettingsDialog> createState() => _ShellSettingsDialogState();
@@ -212,7 +219,7 @@ class _ShellSettingsDialogState extends State<_ShellSettingsDialog> {
       TextEditingController(text: widget.current.local);
   late final TextEditingController _debian =
       TextEditingController(text: widget.current.debian);
-  bool _forDebian = false;
+  late bool _forDebian = widget.forDebian;
   String? _error;
 
   TextEditingController get _dir => _forDebian ? _debian : _local;
