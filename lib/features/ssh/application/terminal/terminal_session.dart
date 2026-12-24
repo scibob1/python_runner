@@ -109,6 +109,10 @@ abstract class TerminalSession extends ChangeNotifier {
     );
     // A swipe must not turn into arrow keys on a server (see the filter).
     filter.simulateScroll = kind != 'ssh';
+    // While a program such as apt asks a question, the system behind a real
+    // terminal erases with plain backspaces, which stop at the start of a
+    // wrapped row unless reverse wraparound (mode 45) is on.
+    if (kind == 'ssh' || kind.endsWith('-pty')) terminal.write('\x1b[?45h');
   }
 
   final String id;

@@ -8,6 +8,16 @@ import 'log_record.dart';
 import 'log_redaction.dart';
 import 'segmented_log_store.dart';
 
+/// Steps of connecting and checking a connection. Not recorded: what came of
+/// them (connected, reconnect and why, ended, failed) is.
+const Set<String> _unrecordedSteps = <String>{
+  'connecting',
+  'reconnecting',
+  'connection checked',
+  'connection check failed',
+  'tmux exit',
+};
+
 /// The three on-disk logs (terminal, AI conversation, AI operations).
 class TerminalLogs {
   TerminalLogs._();
@@ -63,6 +73,7 @@ class TerminalLogs {
   /// Queues [record] for [channel], without tokens and passwords. Never throws.
   void add(LogChannel channel, LogRecord record) {
     if (channel == LogChannel.terminal && !_recordTerminal) return;
+    if (record.k == 'session' && _unrecordedSteps.contains(record.s)) return;
     unawaited(_add(channel, record));
   }
 
