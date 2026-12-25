@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'log_record.dart';
+import 'ui_cost.dart';
 
 /// One file of a [SegmentedLogStore].
 class LogSegment {
@@ -120,11 +121,15 @@ class SegmentedLogStore {
       await active.delete();
       return;
     }
-    final lines = const LineSplitter().convert(text);
-    final first = _timeOf(lines.first);
-    final last = _timeOf(lines.last);
-    final target = File('${directory.path}/seg-$first-$last.jsonl.gz');
-    await target.writeAsBytes(gzip.encode(utf8.encode(text)), flush: true);
+    late final String name;
+    late final List<int> packed;
+    UiCost.measure('log seal (gzip)', () {
+      final lines = const LineSplitter().convert(text);
+      name = 'seg-${_timeOf(lines.first)}-${_timeOf(lines.last)}.jsonl.gz';
+      packed = gzip.encode(utf8.encode(text));
+    });
+    final target = File('${directory.path}/$name');
+    await target.writeAsBytes(packed, flush: true);
     await active.delete();
     await _enforceQuotaLocked();
   }
