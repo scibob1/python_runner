@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'log_record.dart';
 import 'log_redaction.dart';
 import 'segmented_log_store.dart';
+import 'ui_cost.dart';
 
 /// Steps of connecting and checking a connection. Not recorded: what came of
 /// them (connected, reconnect and why, ended, failed) is.
@@ -82,7 +83,10 @@ class TerminalLogs {
     final sid = channel == LogChannel.terminal && record.sid.isNotEmpty
         ? '${record.sid}@$_launch'
         : record.sid;
-    _stores[channel]?.append(_redacted(record, sid));
+    UiCost.measure(
+      'log redact+encode',
+      () => _stores[channel]?.append(_redacted(record, sid)),
+    );
   }
 
   LogRecord _redacted(LogRecord record, String sid) {
