@@ -7,6 +7,7 @@ import '../../presentation/widgets/terminal_pane.dart' show TerminalInputFilter;
 import '../log/ansi.dart';
 import '../log/session_logger.dart';
 import '../log/terminal_logs.dart';
+import '../log/ui_cost.dart';
 import '../python_launch.dart';
 import '../ssh_connection.dart' show HostKeyPrompt;
 import 'wrap_aware_echo.dart';
@@ -185,9 +186,9 @@ abstract class TerminalSession extends ChangeNotifier {
   /// (for text that names the server).
   @protected
   void emit(String raw, {bool log = true}) {
-    terminal.write(raw);
-    ring.append(stripAnsi(raw));
-    if (log) logger.output(raw);
+    UiCost.measure('screen write', () => terminal.write(raw));
+    UiCost.measure('output ring', () => ring.append(stripAnsi(raw)));
+    if (log) UiCost.measure('log collect', () => logger.output(raw));
   }
 
   /// Local echo of typed characters: shown and readable, but not logged as
