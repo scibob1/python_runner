@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../application/terminal/debian_shell_bridge.dart';
 import 'ssh_text.dart';
 import 'ui_cost_dialog.dart';
+import 'warm_runtime_dialog.dart';
 
 /// Preference key of the proot compatibility mode (PROOT_NO_SECCOMP=1). The native side
 /// reads the same store (as `flutter.` + this key) every time it starts proot; default on.
@@ -75,6 +76,11 @@ class _DebianSettingsDialogState extends State<_DebianSettingsDialog> {
             onChanged: _setCompat,
           ),
           const SizedBox(height: 4),
+          OutlinedButton.icon(
+            onPressed: () => showWarmRuntimeDialog(context),
+            icon: const Icon(Icons.local_fire_department_outlined),
+            label: Text(t('预热运行环境…', 'Warm runtime…')),
+          ),
           OutlinedButton.icon(
             onPressed: () => openDebianDiagnostics(context),
             icon: const Icon(Icons.fact_check_outlined),
