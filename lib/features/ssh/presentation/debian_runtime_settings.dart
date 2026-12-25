@@ -68,7 +68,7 @@ class _DebianSettingsDialogState extends State<_DebianSettingsDialog> {
             subtitle: Text(
               t(
                 '以 PROOT_NO_SECCOMP=1 运行 proot。在鸿蒙上关闭它会让 getcwd 等调用返回“功能未实现”。对之后新开的 Debian 终端和脚本生效，已打开的终端需要重启。',
-                'Runs proot with PROOT_NO_SECCOMP=1. On HarmonyOS turning it off makes getcwd and similar calls fail with \"Function not implemented\". Applies to Debian terminals and scripts started afterwards; restart open terminals.',
+                'Runs proot with PROOT_NO_SECCOMP=1. On HarmonyOS turning it off makes getcwd and similar calls fail with "Function not implemented". Applies to Debian terminals and scripts started afterwards; restart open terminals.',
               ),
             ),
             value: _compat,
