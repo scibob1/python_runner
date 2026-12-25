@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../application/terminal/debian_shell_bridge.dart';
 import 'ssh_text.dart';
+import 'ui_cost_dialog.dart';
 
 /// Preference key of the proot compatibility mode (PROOT_NO_SECCOMP=1). The native side
 /// reads the same store (as `flutter.` + this key) every time it starts proot; default on.
@@ -67,7 +68,7 @@ class _DebianSettingsDialogState extends State<_DebianSettingsDialog> {
             subtitle: Text(
               t(
                 '以 PROOT_NO_SECCOMP=1 运行 proot。在鸿蒙上关闭它会让 getcwd 等调用返回“功能未实现”。对之后新开的 Debian 终端和脚本生效，已打开的终端需要重启。',
-                'Runs proot with PROOT_NO_SECCOMP=1. On HarmonyOS turning it off makes getcwd and similar calls fail with "Function not implemented". Applies to Debian terminals and scripts started afterwards; restart open terminals.',
+                'Runs proot with PROOT_NO_SECCOMP=1. On HarmonyOS turning it off makes getcwd and similar calls fail with \"Function not implemented\". Applies to Debian terminals and scripts started afterwards; restart open terminals.',
               ),
             ),
             value: _compat,
@@ -78,6 +79,11 @@ class _DebianSettingsDialogState extends State<_DebianSettingsDialog> {
             onPressed: () => openDebianDiagnostics(context),
             icon: const Icon(Icons.fact_check_outlined),
             label: Text(t('运行时诊断', 'Runtime diagnostics')),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => showUiCostDialog(context),
+            icon: const Icon(Icons.timer_outlined),
+            label: Text(t('耗时统计', 'Time spent')),
           ),
         ],
       ),
