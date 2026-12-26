@@ -26,7 +26,6 @@ import '../python_run_dialogs.dart';
 import '../ssh_text.dart';
 import '../terminal_mode_dialog.dart';
 import '../widgets/terminal_pane.dart';
-import 'cast_replay_page.dart';
 import 'ssh_profiles_page.dart';
 import 'terminal_logs_page.dart';
 
@@ -477,7 +476,6 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
         ..add(const PopupMenuDivider())
         ..add(_item(t, 'copyAll', '复制全部', 'Copy all'))
         ..add(_item(t, 'clear', '清屏', 'Clear screen'))
-        ..add(_item(t, 'replay', '回放本会话', 'Replay this session'))
         ..add(_item(t, 'export', '导出本会话日志', 'Export this session log'));
     }
     entries
@@ -543,8 +541,6 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
         if (session != null) await _copyAllText(session);
       case 'clear':
         session?.terminal.write('\x1b[3J\x1b[2J\x1b[H');
-      case 'replay':
-        if (session != null) await openCastReplay(context, session);
       case 'export':
         if (session != null) await _exportSessionLog(session);
       case 'terminalMode':
