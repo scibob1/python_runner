@@ -5,8 +5,9 @@ import 'package:xterm2/xterm.dart' show Terminal;
 
 import '../../presentation/widgets/terminal_pane.dart' show TerminalInputFilter;
 import '../log/ansi.dart';
-import '../log/cast_recorder.dart';
+import '../log/cast_store.dart';
 import '../log/session_logger.dart';
+import '../log/terminal_casts.dart';
 import '../log/terminal_logs.dart';
 import '../log/ui_cost.dart';
 import '../python_launch.dart';
@@ -134,8 +135,12 @@ abstract class TerminalSession extends ChangeNotifier {
   final OutputRing ring = OutputRing();
   late final SessionLogger logger;
 
-  /// The output with its timing, for the replay page.
-  final CastRecorder cast = CastRecorder();
+  /// The output with its timing, saved for the replay page. Null for servers.
+  late final CastWriter? cast = terminalCastWriter(
+    id: id,
+    kind: kind,
+    size: () => (terminal.viewWidth, terminal.viewHeight),
+  );
 
   TerminalHost? host;
 
@@ -193,7 +198,7 @@ abstract class TerminalSession extends ChangeNotifier {
     UiCost.measure('screen write', () => terminal.write(raw));
     UiCost.measure('output ring', () => ring.append(stripAnsi(raw)));
     if (log) {
-      cast.add(raw);
+      cast?.add(raw);
       UiCost.measure('log collect', () => logger.output(raw));
     }
   }
@@ -212,7 +217,7 @@ abstract class TerminalSession extends ChangeNotifier {
       columns: () => terminal.viewWidth,
       write: (data) {
         terminal.write(data);
-        cast.add(data);
+        cast?.add(data);
       },
     );
     ring.append(stripAnsi(text));
@@ -252,6 +257,7 @@ abstract class TerminalSession extends ChangeNotifier {
   @override
   void dispose() {
     logger.dispose();
+    unawaited(cast?.flush());
     super.dispose();
   }
 }
