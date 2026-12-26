@@ -4,6 +4,7 @@
     python3 -B -S pyrunner_warm_client.py run --socket PATH --request-b64 BASE64
     python3 -B -S pyrunner_warm_client.py status --socket PATH
     python3 -B -S pyrunner_warm_client.py stop --socket PATH
+    python3 -B -S pyrunner_warm_client.py file --socket PATH SCRIPT [ARG...]
 
 `run` takes a JSON request {"code", "cwd", "env", "python", "flags"}: the code is the same
 launcher a cold start would run with `python <flags> -c <code>`. The client asks the server
@@ -11,6 +12,9 @@ to run it in a forked, already warmed-up child and relays stdin/stdout/stderr an
 status. When there is no server, or it refuses the run (stale site-packages, a different
 environment, too many runs), the client replaces itself with exactly that cold command, so a
 run never fails because the warm runtime is unavailable.
+
+`file` is what the `pyrun` command of the Debian terminal calls: it runs a script file in the
+warm process, or as a plain `python3 SCRIPT` when that is not possible.
 
 This file is started for every script, so it only imports what it needs and avoids argparse.
 """
@@ -60,12 +64,14 @@ def write_all(fd, data):
 
 def cold(request, reason):
     """Replace this process with the cold launcher."""
-    if os.environ.get("PYRUNNER_WARM_DEBUG"):
+    plain = request.get("cold_argv")
+    # someone who typed `pyrun` is told why the run is not a warm one
+    if plain or os.environ.get("PYRUNNER_WARM_DEBUG"):
         write_all(2, ("[warm] cold start: %s\n" % reason).encode())
     python = request["python"]
     os.chdir(request["cwd"])
-    os.execve(python, [python] + list(request.get("flags", [])) + ["-c", request["code"]],
-              request["env"])
+    args = plain or list(request.get("flags", [])) + ["-c", request["code"]]
+    os.execve(python, [python] + args, request["env"])
 
 
 def connect(path, timeout=2.0):
@@ -173,6 +179,22 @@ def simple_command(socket_path, kind):
     return 0
 
 
+# The child's output is a pipe, which Python would buffer in blocks: flush by line instead.
+_FILE_LAUNCHER = """import os, runpy, sys
+path, args = %r, %r
+sys.argv = [path] + args
+sys.path.insert(0, os.path.dirname(os.path.abspath(path)))
+for stream in (sys.stdout, sys.stderr):
+    stream.reconfigure(line_buffering=True)
+runpy.run_path(path, run_name="__main__")
+"""
+
+
+def file_request(script, args):
+    return {"protocol": 1, "code": _FILE_LAUNCHER % (script, list(args)), "cwd": os.getcwd(),
+            "env": dict(os.environ), "python": sys.executable, "cold_argv": [script] + list(args)}
+
+
 def option(argv, name):
     if name in argv:
         index = argv.index(name)
@@ -183,6 +205,12 @@ def option(argv, name):
 
 def main(argv):
     command = argv[1] if len(argv) > 1 else ""
+    if command == "file":
+        # positional, so that the script's own arguments are left alone
+        if len(argv) < 5 or argv[2] != "--socket":
+            write_all(2, b"usage: pyrun SCRIPT [ARG...]\n")
+            return 2
+        return run(argv[3], file_request(argv[4], argv[5:]))
     socket_path = option(argv, "--socket")
     if not socket_path or command not in ("run", "status", "stop"):
         write_all(2, b"usage: pyrunner_warm_client.py run|status|stop --socket PATH [--request-b64 B64]\n")
