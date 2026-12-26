@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../application/terminal/debian_shell_bridge.dart';
+import 'loader_probe_page.dart';
 import 'ssh_text.dart';
 import 'ui_cost_dialog.dart';
 import 'warm_runtime_dialog.dart';
@@ -85,6 +86,14 @@ class _DebianSettingsDialogState extends State<_DebianSettingsDialog> {
             onPressed: () => openDebianDiagnostics(context),
             icon: const Icon(Icons.fact_check_outlined),
             label: Text(t('运行时诊断', 'Runtime diagnostics')),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const LoaderProbePage()),
+            ),
+            icon: const Icon(Icons.bug_report_outlined),
+            label: Text(t('退出码 182 探测', 'Exit 182 probe')),
           ),
           OutlinedButton.icon(
             onPressed: () => showUiCostDialog(context),
