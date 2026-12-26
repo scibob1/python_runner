@@ -5,6 +5,7 @@ import '../proot_debug_prefs.dart';
 import 'apt_defaults.dart';
 import 'debian_shell_support.dart';
 import 'guest_exec_shim.dart';
+import 'pyrun_command.dart';
 
 /// The native calls behind the Debian terminal and the Debian runtime settings.
 class DebianShellBridge {
@@ -31,6 +32,7 @@ class DebianShellBridge {
     if (extra.isNotEmpty) launch = launch.withEnvironment(extra);
     await GuestExecShim.ensureSource();
     await AptDefaults.ensure();
+    await PyrunCommand.ensure();
     if (await GuestExecShim.isInstalled()) {
       launch = launch.withGuestEnvironment(const <String>[
         GuestExecShim.preloadEntry,
