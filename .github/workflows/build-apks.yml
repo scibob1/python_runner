@@ -62,6 +62,9 @@ jobs:
 
       - run: flutter pub get
 
+      - name: Patch flutter_pty2 (open the PTY slave without /dev/pts)
+        run: python3 tool/patch_flutter_pty2.py
+
       - name: Prepare signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

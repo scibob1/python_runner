@@ -5,18 +5,24 @@ import 'package:python_runner/features/scripts/application/script_workspace_cont
 import '../../application/python_launch.dart';
 import '../../application/ssh_keys.dart';
 import '../../application/ssh_profile_store.dart';
+import '../../application/terminal_mode_prefs.dart';
 import '../../application/terminal/session_manager.dart';
 import '../../application/terminal/ssh_session.dart';
 import '../../domain/ssh_profile.dart';
+import '../debian_runtime_settings.dart';
 import '../python_launcher.dart';
 import '../python_run_dialogs.dart';
 import '../ssh_dialogs.dart';
 import '../ssh_text.dart';
+import '../terminal_mode_dialog.dart';
+import 'debian_files_page.dart';
 import 'ssh_profile_edit_page.dart';
+import 'ssh_upload_page.dart';
 import 'terminal_hub_page.dart';
 import 'terminal_logs_page.dart';
 
-/// Terminals on this phone (local shell, Python console) and saved SSH hosts.
+/// Terminals on this phone (local shell, Debian shell, Python console) and saved
+/// SSH hosts.
 /// Tap a host to open a terminal on it.
 class SshProfilesPage extends ConsumerStatefulWidget {
   const SshProfilesPage({super.key});
@@ -61,8 +67,26 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
   }
 
   Future<void> _openLocal() async {
+    final mode = await TerminalModePrefs.load();
+    final display = await TerminalModePrefs.loadLineDisplay();
+    if (!mounted) return;
     try {
-      final session = _manager.createLocal();
+      final session = localUsesPty(mode, display)
+          ? _manager.createPtyLocal()
+          : _manager.createLocal();
+      await openTerminalHub(context, sessionId: session.id);
+    } on StateError catch (e) {
+      _toast(e.message);
+    }
+  }
+
+  Future<void> _openDebian() async {
+    final mode = await TerminalModePrefs.load();
+    if (!mounted) return;
+    try {
+      final session = mode == TerminalMode.pty
+          ? _manager.createPtyDebian()
+          : _manager.createDebian();
       await openTerminalHub(context, sessionId: session.id);
     } on StateError catch (e) {
       _toast(e.message);
@@ -208,6 +232,39 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
               MaterialPageRoute<void>(builder: (_) => const TerminalLogsPage()),
             ),
           ),
+          PopupMenuButton<String>(
+            tooltip: t('更多', 'More'),
+            onSelected: (value) {
+              switch (value) {
+                case 'terminalMode':
+                  showTerminalModeDialog(context);
+                case 'localDir':
+                  showLocalShellSettingsDialog(context);
+                case 'debianSettings':
+                  showDebianRuntimeSettingsDialog(context);
+                case 'debianDiagnostics':
+                  openDebianDiagnostics(context);
+              }
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'terminalMode',
+                child: Text(t('终端模式…', 'Terminal mode…')),
+              ),
+              PopupMenuItem(
+                value: 'localDir',
+                child: Text(t('Shell 启动目录…', 'Shell start directory…')),
+              ),
+              PopupMenuItem(
+                value: 'debianSettings',
+                child: Text(t('Debian 运行时设置…', 'Debian runtime settings…')),
+              ),
+              PopupMenuItem(
+                value: 'debianDiagnostics',
+                child: Text(t('运行时诊断', 'Runtime diagnostics')),
+              ),
+            ],
+          ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
@@ -239,8 +296,8 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                   title: Text(t('本机 Shell', 'Local shell')),
                   subtitle: Text(
                     t(
-                      '系统自带的 sh，不需要 Linux 包。没有 PTY（伪终端），不支持 vim 等全屏程序。python / python3 / run 是内置命令，用内置 Python 运行',
-                      'The built-in sh, no Linux package needed. No PTY (pseudo terminal), so no vim and other full-screen programs. python / python3 / run are built-in commands that use the embedded Python',
+                      '系统自带的 sh，不需要 Linux 包。传统模式没有 PTY，不支持 vim 等全屏程序；右上角“终端模式…”可切换到 PTY 模式。python / python3 / run 是内置命令，用内置 Python 运行',
+                      'The built-in sh, no Linux package needed. Classic mode has no PTY, so no vim and other full-screen programs; switch to PTY mode under "Terminal mode…" (top right). python / python3 / run are built-in commands that use the embedded Python',
                     ),
                     style: const TextStyle(fontSize: 12),
                   ),
@@ -281,13 +338,61 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                   isThreeLine: true,
                   onTap: () => showRunPythonFileDialog(context, ref),
                 ),
+                _sectionTitle(context, t('Debian（proot）', 'Debian (proot)')),
+                ListTile(
+                  leading: const Icon(Icons.developer_board),
+                  title: Text(t('Debian 终端', 'Debian terminal')),
+                  subtitle: Text(
+                    t(
+                      '在 proot 里的 Debian 中打开 bash：可以用 python3、pip，/python-runner 是脚本用的包目录。传统模式没有 PTY，不支持 vim 等全屏程序；右上角“终端模式…”可切换到 PTY 模式',
+                      'bash in the Debian inside proot: python3 and pip work, and /python-runner is the package directory scripts use. Classic mode has no PTY, so no vim and other full-screen programs; switch to PTY mode under "Terminal mode…" (top right)',
+                    ),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  isThreeLine: true,
+                  trailing: IconButton(
+                    icon: const Icon(Icons.tune),
+                    tooltip: t('Debian 运行时设置', 'Debian runtime settings'),
+                    onPressed: () => showDebianRuntimeSettingsDialog(context),
+                  ),
+                  onTap: _openDebian,
+                ),
+                ListTile(
+                  leading: const Icon(Icons.folder_copy_outlined),
+                  title: Text(t('Debian 文件', 'Debian files')),
+                  subtitle: Text(
+                    t(
+                      '上传手机里的文件到 Debian，或把 Debian 里的文件导出、分享',
+                      'Upload files from the phone into Debian, or export and share files from it',
+                    ),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const DebianFilesPage(),
+                    ),
+                  ),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.fact_check_outlined),
+                  title: Text(t('运行时诊断', 'Runtime diagnostics')),
+                  subtitle: Text(
+                    t(
+                      '查看 Debian 运行时的路径、兼容模式和自检结果，可以复制',
+                      'Paths, compatibility mode and self-check results of the Debian runtime; can be copied',
+                    ),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  onTap: () => openDebianDiagnostics(context),
+                ),
                 _sectionTitle(context, t('SSH 主机', 'SSH hosts')),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: Text(
                     t(
-                      '连接任意 SSH 服务器，在远程终端里工作，或把脚本放到远程运行。每次打开都是一个独立的终端标签，可以同时有多个。也可以连接手机上 Stryker 等虚拟机里的 Debian：主机填 127.0.0.1 和它的 SSH 端口，用“生成密钥”后把公钥加入虚拟机的 authorized_keys。',
-                      'Connect to any SSH server, work in a remote terminal, or run scripts remotely. Every open is its own terminal tab, and you can have several. You can also reach a Debian VM on this phone (for example Stryker): use 127.0.0.1 and its SSH port, generate a key here and add the public key to the VM\'s authorized_keys.',
+                      '连接任意 SSH 服务器，在远程终端里工作，或把脚本放到远程运行。每次打开都是一个独立的终端标签，可以同时有多个。默认是普通连接；需要让服务器上的程序在断线后继续运行时，在主机菜单里选“用 tmux 打开终端”，或在编辑主机里长期开启。也可以连接手机上 Stryker 等虚拟机里的 Debian：主机填 127.0.0.1 和它的 SSH 端口，用“生成密钥”后把公钥加入虚拟机的 authorized_keys。',
+                      'Connect to any SSH server, work in a remote terminal, or run scripts remotely. Every open is its own terminal tab, and you can have several. Connections are plain by default; to keep what runs on the server alive after a dropped connection, pick "Open terminal with tmux" in the host menu, or turn it on for good when editing the host. You can also reach a Debian VM on this phone (for example Stryker): use 127.0.0.1 and its SSH port, generate a key here and add the public key to the VM\'s authorized_keys.',
                     ),
                     style: TextStyle(
                       fontSize: 12,
@@ -304,7 +409,9 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                   ListTile(
                     leading: const Icon(Icons.dns_outlined),
                     title: Text(profile.name),
-                    subtitle: Text('${profile.endpoint}\n${profile.remoteDir}'),
+                    subtitle: Text(
+                      '${profile.endpoint}${profile.useTmux ? '  · tmux' : ''}\n${profile.remoteDir}',
+                    ),
                     isThreeLine: true,
                     onTap: () => _openTerminal(profile),
                     trailing: PopupMenuButton<String>(
@@ -312,6 +419,15 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                         switch (value) {
                           case 'terminal':
                             _openTerminal(profile);
+                          case 'tmux':
+                            _openTerminal(profile.copyWith(useTmux: true));
+                          case 'upload':
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) => SshUploadPage(profile: profile),
+                              ),
+                            );
                           case 'run':
                             _runScript(profile);
                           case 'edit':
@@ -324,6 +440,12 @@ class _SshProfilesPageState extends ConsumerState<SshProfilesPage> {
                       },
                       itemBuilder: (context) => [
                         PopupMenuItem(value: 'terminal', child: Text(t('打开终端', 'Open terminal'))),
+                        if (!profile.useTmux)
+                          PopupMenuItem(
+                            value: 'tmux',
+                            child: Text(t('用 tmux 打开终端', 'Open terminal with tmux')),
+                          ),
+                        PopupMenuItem(value: 'upload', child: Text(t('文件上传与下载…', 'Upload and download files…'))),
                         PopupMenuItem(value: 'run', child: Text(t('运行脚本…', 'Run a script…'))),
                         PopupMenuItem(value: 'edit', child: Text(t('编辑', 'Edit'))),
                         PopupMenuItem(value: 'key', child: Text(t('查看公钥', 'Show public key'))),

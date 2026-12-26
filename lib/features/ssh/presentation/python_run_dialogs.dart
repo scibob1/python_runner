@@ -163,58 +163,71 @@ class _RunFileDialogState extends State<_RunFileDialog> {
 }
 
 class _ShellDirChoice {
-  const _ShellDirChoice.reset()
-      : path = null,
-        reset = true;
-  const _ShellDirChoice.path(String this.path) : reset = false;
+  const _ShellDirChoice(this.local, this.debian);
 
-  final String? path;
-  final bool reset;
+  /// Empty means the default.
+  final String local;
+  final String debian;
 }
 
-/// Lets the user pick where the local shell starts, or restore the default.
-/// Returns true when the setting changed.
-Future<bool> showLocalShellSettingsDialog(BuildContext context) async {
-  final defaultDir = (await getApplicationSupportDirectory()).path;
-  final current = await LocalShellPrefs.loadStartDir();
+/// Lets the user pick where the local shell and Debian terminals start.
+/// [forDebian] opens it on the Debian setting. Returns true when the setting
+/// it was opened on changed.
+Future<bool> showLocalShellSettingsDialog(
+  BuildContext context, {
+  bool forDebian = false,
+}) async {
+  final support = (await getApplicationSupportDirectory()).path;
+  final local = await LocalShellPrefs.loadStartDir() ?? '';
+  final debian = await LocalShellPrefs.loadDebianStartDir() ?? '';
   final scriptDir = await LocalShellPrefs.loadScriptWorkingDir();
   if (!context.mounted) return false;
   final choice = await showDialog<_ShellDirChoice>(
     context: context,
     builder: (_) => _ShellSettingsDialog(
-      current: current ?? '',
-      defaultDir: defaultDir,
+      current: _ShellDirChoice(local, debian),
+      supportDir: support,
       scriptDir: scriptDir,
+      forDebian: forDebian,
     ),
   );
   if (choice == null) return false;
-  await LocalShellPrefs.saveStartDir(choice.reset ? null : choice.path);
-  return true;
+  await LocalShellPrefs.saveStartDir(choice.local);
+  await LocalShellPrefs.saveDebianStartDir(choice.debian);
+  return forDebian ? choice.debian != debian : choice.local != local;
 }
 
 class _ShellSettingsDialog extends StatefulWidget {
   const _ShellSettingsDialog({
     required this.current,
-    required this.defaultDir,
+    required this.supportDir,
     required this.scriptDir,
+    required this.forDebian,
   });
 
-  final String current;
-  final String defaultDir;
+  final _ShellDirChoice current;
+  final String supportDir;
   final String? scriptDir;
+  final bool forDebian;
 
   @override
   State<_ShellSettingsDialog> createState() => _ShellSettingsDialogState();
 }
 
 class _ShellSettingsDialogState extends State<_ShellSettingsDialog> {
-  late final TextEditingController _dir =
-      TextEditingController(text: widget.current);
+  late final TextEditingController _local =
+      TextEditingController(text: widget.current.local);
+  late final TextEditingController _debian =
+      TextEditingController(text: widget.current.debian);
+  late bool _forDebian = widget.forDebian;
   String? _error;
+
+  TextEditingController get _dir => _forDebian ? _debian : _local;
 
   @override
   void dispose() {
-    _dir.dispose();
+    _local.dispose();
+    _debian.dispose();
     super.dispose();
   }
 
@@ -222,13 +235,10 @@ class _ShellSettingsDialogState extends State<_ShellSettingsDialog> {
     final t = SshText.of(context);
     final result = await AppFilePickerPage.pickFolder(
       context,
-      title: t('选择 shell 的启动目录', 'Choose the shell start directory'),
+      title: t('选择终端的启动目录', 'Choose the terminal start directory'),
     );
     if (result == null || result.path.isEmpty || !mounted) return;
-    setState(() {
-      _dir.text = result.path;
-      _error = null;
-    });
+    _use(result.path);
   }
 
   void _use(String path) {
@@ -238,65 +248,89 @@ class _ShellSettingsDialogState extends State<_ShellSettingsDialog> {
     });
   }
 
+  /// A Debian path may also exist only inside the Debian file system.
+  bool _exists(String path, {required bool debian}) =>
+      path.isEmpty ||
+      Directory(path).existsSync() ||
+      (debian &&
+          path.startsWith('/') &&
+          Directory('${widget.supportDir}/linux_like/rootfs$path')
+              .existsSync());
+
   void _save() {
     final t = SshText.of(context);
-    final path = _dir.text.trim();
-    if (path.isEmpty) {
-      Navigator.pop(context, const _ShellDirChoice.reset());
+    final local = _local.text.trim();
+    final debian = _debian.text.trim();
+    final localOk = _exists(local, debian: false);
+    if (!localOk || !_exists(debian, debian: true)) {
+      setState(() {
+        _forDebian = localOk;
+        _error = t('目录不存在', 'Directory does not exist');
+      });
       return;
     }
-    if (!Directory(path).existsSync()) {
-      setState(() => _error = t('目录不存在', 'Directory does not exist'));
-      return;
-    }
-    Navigator.pop(context, _ShellDirChoice.path(path));
+    Navigator.pop(context, _ShellDirChoice(local, debian));
   }
+
+  Widget _preset(String label, String path) =>
+      ActionChip(label: Text(label), onPressed: () => _use(path));
 
   @override
   Widget build(BuildContext context) {
     final t = SshText.of(context);
     final scriptDir = widget.scriptDir;
     return AlertDialog(
-      title: Text(t('本机 Shell 启动目录', 'Local shell start directory')),
+      title: Text(t('终端启动目录', 'Terminal start directory')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final debian in const [false, true])
+                  ChoiceChip(
+                    label: Text(
+                      debian
+                          ? t('Debian 终端', 'Debian terminal')
+                          : t('本机 Shell', 'Local shell'),
+                    ),
+                    selected: _forDebian == debian,
+                    onSelected: (_) => setState(() {
+                      _forDebian = debian;
+                      _error = null;
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
             TextField(
               controller: _dir,
               autocorrect: false,
               decoration: InputDecoration(
                 labelText: t('目录', 'Directory'),
-                hintText: widget.defaultDir,
+                hintText: _forDebian ? '/root' : widget.supportDir,
                 errorText: _error,
-                helperText: t(
-                  '留空即使用默认（应用私有目录）',
-                  'Leave empty for the default (the app private directory)',
-                ),
+                helperText: _forDebian
+                    ? t('留空即 /root', 'Leave empty for /root')
+                    : t(
+                        '留空即使用默认（应用私有目录）',
+                        'Leave empty for the default (the app private directory)',
+                      ),
               ),
             ),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               children: [
-                ActionChip(
-                  label: Text(t('默认', 'Default')),
-                  onPressed: () => _use(''),
-                ),
+                _preset(t('默认', 'Default'), ''),
                 if (scriptDir != null)
-                  ActionChip(
-                    label: Text(t('脚本工作目录', 'Script working dir')),
-                    onPressed: () => _use(scriptDir),
-                  ),
-                ActionChip(
-                  label: const Text('/sdcard/Download'),
-                  onPressed: () => _use('/sdcard/Download'),
-                ),
-                ActionChip(
-                  label: const Text('/sdcard'),
-                  onPressed: () => _use('/sdcard'),
-                ),
+                  _preset(t('脚本工作目录', 'Script working dir'), scriptDir),
+                _preset(t('手机存储', 'Phone storage'), '/sdcard'),
+                _preset(t('下载', 'Downloads'), '/sdcard/Download'),
+                _preset(t('文档', 'Documents'), '/sdcard/Documents'),
+                _preset('PythonRunner', '/sdcard/Download/PythonRunner'),
               ],
             ),
             Align(
@@ -307,6 +341,13 @@ class _ShellSettingsDialogState extends State<_ShellSettingsDialog> {
                 label: Text(t('选择文件夹…', 'Choose a folder…')),
               ),
             ),
+            Text(
+              t(
+                '对之后新开的终端生效。访问手机存储需要授予文件访问权限。',
+                'Applies to terminals opened afterwards. Phone storage needs the file access permission.',
+              ),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           ],
         ),
       ),
@@ -314,10 +355,6 @@ class _ShellSettingsDialogState extends State<_ShellSettingsDialog> {
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(t('取消', 'Cancel')),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(context, const _ShellDirChoice.reset()),
-          child: Text(t('恢复默认', 'Restore default')),
         ),
         FilledButton(onPressed: _save, child: Text(t('保存', 'Save'))),
       ],

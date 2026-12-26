@@ -1,5 +1,15 @@
 enum SshAuthType { password, privateKey }
 
+/// Name of the tmux session used when a host does not set one.
+const String kDefaultTmuxSession = 'pyrunner';
+
+final RegExp _tmuxBaseName = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_-]{0,23}$');
+
+/// Whether [name] may be the base of a tmux session name: letters, digits,
+/// `_` and `-` only, not starting with `-`, at most 24 characters. Nothing
+/// else ever reaches the remote shell command.
+bool isValidTmuxSessionName(String name) => _tmuxBaseName.hasMatch(name);
+
 /// A saved SSH host.
 ///
 /// Secrets (password, private key, passphrase) live in secure storage and are
@@ -14,12 +24,15 @@ class SshProfile {
     this.authType = SshAuthType.password,
     this.remoteDir = defaultRemoteDir,
     this.pythonCommand = defaultPythonCommand,
+    this.useTmux = false,
+    this.tmuxSession = kDefaultTmuxSession,
   });
 
   factory SshProfile.fromJson(Map<String, dynamic> json) {
     final auth = json['authType'] == SshAuthType.privateKey.name
         ? SshAuthType.privateKey
         : SshAuthType.password;
+    final tmux = json['tmuxSession'];
     return SshProfile(
       id: json['id'] as String,
       name: (json['name'] as String?) ?? '',
@@ -30,6 +43,10 @@ class SshProfile {
       remoteDir: (json['remoteDir'] as String?) ?? defaultRemoteDir,
       pythonCommand:
           (json['pythonCommand'] as String?) ?? defaultPythonCommand,
+      useTmux: json['useTmux'] is bool ? json['useTmux'] as bool : false,
+      tmuxSession: tmux is String && isValidTmuxSessionName(tmux)
+          ? tmux
+          : kDefaultTmuxSession,
     );
   }
 
@@ -49,6 +66,30 @@ class SshProfile {
   /// Command used to start Python on the remote side, e.g. `python3`.
   final String pythonCommand;
 
+  /// Run the interactive shell (and script runs) inside tmux on the server, so
+  /// that what runs there survives a dropped connection and a reconnect picks
+  /// it up again. Off by default: it needs tmux on the server and changes how
+  /// the terminal behaves (tmux's own scrolling and key prefix).
+  final bool useTmux;
+
+  /// Base name of the tmux session (see [isValidTmuxSessionName]).
+  final String tmuxSession;
+
+  /// The same host with other tmux settings, for one terminal that is opened
+  /// with tmux without changing what is saved.
+  SshProfile copyWith({bool? useTmux, String? tmuxSession}) => SshProfile(
+        id: id,
+        name: name,
+        host: host,
+        username: username,
+        port: port,
+        authType: authType,
+        remoteDir: remoteDir,
+        pythonCommand: pythonCommand,
+        useTmux: useTmux ?? this.useTmux,
+        tmuxSession: tmuxSession ?? this.tmuxSession,
+      );
+
   String get endpoint => '$username@$host${port == 22 ? '' : ':$port'}';
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -60,5 +101,7 @@ class SshProfile {
         'authType': authType.name,
         'remoteDir': remoteDir,
         'pythonCommand': pythonCommand,
+        'useTmux': useTmux,
+        'tmuxSession': tmuxSession,
       };
 }

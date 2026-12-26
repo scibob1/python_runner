@@ -90,6 +90,12 @@ Python Runner 内置 MCP（Model Context Protocol）服务器，Claude Desktop�
 | pip 包 | 常用纯 Python 包为主 | 兼容性更强，支持更多系统依赖 |
 | 项目型脚本组 | — | ✅ 支持项目内文件浏览与模块导入 |
 
+### 科学计算包（optiland、vtk、numba）
+
+- `optiland` 依赖 `vtk` 和 `numba`，在 Chaquopy 环境里会因依赖解析失败而装不上，请改用 Linux-like（Debian）运行时安装。
+- `vtk` 和 `numba`（含 `llvmlite`）在 PyPI 提供 Linux aarch64 预编译包，Debian 里一般不用在手机上编译；体积较大，请留足空间和流量。
+- 旧版本的包或很新的 Python 可能没有预编译包，pip 会尝试从源码编译，`vtk` 从源码编译在手机上不现实。
+
 ## 🌐 网络调试
 
 自动记录 `requests`、`httpx`、`urllib`、`aiohttp`、`socket` 等常见 Python HTTP 请求，支持 URL / 域名搜索、请求详情、JSON 树查看与统计摘要，还可为脚本配置全局 UA / Cookie / Header / 超时 / 重定向覆盖。
