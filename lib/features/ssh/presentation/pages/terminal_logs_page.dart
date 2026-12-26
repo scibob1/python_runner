@@ -9,6 +9,7 @@ import '../../application/log/terminal_logs.dart';
 import '../ssh_text.dart';
 import '../widgets/command_group_tile.dart';
 import '../widgets/log_record_tile.dart';
+import 'cast_list_page.dart';
 
 String _formatBytes(int bytes) {
   if (bytes < 1024) return '$bytes B';
@@ -243,6 +244,15 @@ class _TerminalLogsPageState extends State<TerminalLogsPage>
           ],
         ),
         actions: [
+          if (isTerminal)
+            IconButton(
+              icon: const Icon(Icons.play_circle_outline),
+              tooltip: t('终端回放', 'Terminal replay'),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (_) => const CastListPage()),
+              ),
+            ),
           PopupMenuButton<String>(
             onSelected: (value) async {
               switch (value) {
