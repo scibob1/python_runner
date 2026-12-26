@@ -87,9 +87,9 @@ final List<RegExp> _addresses = <RegExp>[
 /// Removes server names and addresses from [events], as far as they can be
 /// recognised: [hosts], whatever follows `user@` in the output (and every other
 /// mention of it), IP and MAC addresses, ports (also a bare [port]), and
-/// window titles. Matching is
-/// done on the visible text of the whole recording, so colors and chunk borders
-/// do not hide a name. This is best effort, not a guarantee.
+/// window titles. Matching is done on the visible text of the whole recording,
+/// so colors and chunk borders do not hide a name. This is best effort, not a
+/// guarantee.
 List<CastEvent> redactCast(
   List<CastEvent> events, {
   Iterable<String> hosts = const <String>[],
