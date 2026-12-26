@@ -5,6 +5,7 @@ import 'package:xterm2/xterm.dart' show Terminal;
 
 import '../../presentation/widgets/terminal_pane.dart' show TerminalInputFilter;
 import '../log/ansi.dart';
+import '../log/cast_recorder.dart';
 import '../log/session_logger.dart';
 import '../log/terminal_logs.dart';
 import '../log/ui_cost.dart';
@@ -133,6 +134,9 @@ abstract class TerminalSession extends ChangeNotifier {
   final OutputRing ring = OutputRing();
   late final SessionLogger logger;
 
+  /// The output with its timing, for the replay page.
+  final CastRecorder cast = CastRecorder();
+
   TerminalHost? host;
 
   TerminalSessionStatus _status = TerminalSessionStatus.idle;
@@ -188,7 +192,10 @@ abstract class TerminalSession extends ChangeNotifier {
   void emit(String raw, {bool log = true}) {
     UiCost.measure('screen write', () => terminal.write(raw));
     UiCost.measure('output ring', () => ring.append(stripAnsi(raw)));
-    if (log) UiCost.measure('log collect', () => logger.output(raw));
+    if (log) {
+      cast.add(raw);
+      UiCost.measure('log collect', () => logger.output(raw));
+    }
   }
 
   /// Local echo of typed characters: shown and readable, but not logged as
@@ -203,7 +210,10 @@ abstract class TerminalSession extends ChangeNotifier {
       cursorX: () => terminal.buffer.cursorX,
       cursorY: () => terminal.buffer.cursorY,
       columns: () => terminal.viewWidth,
-      write: terminal.write,
+      write: (data) {
+        terminal.write(data);
+        cast.add(data);
+      },
     );
     ring.append(stripAnsi(text));
   }
