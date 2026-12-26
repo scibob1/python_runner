@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cast_store.dart';
 import 'log_record.dart';
 import 'log_redaction.dart';
 import 'segmented_log_store.dart';
@@ -115,5 +116,6 @@ class TerminalLogs {
     for (final store in _stores.values) {
       await store.flush();
     }
+    await CastWriter.flushAll();
   }
 }
