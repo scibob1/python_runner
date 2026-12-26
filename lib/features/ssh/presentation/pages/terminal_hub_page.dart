@@ -453,6 +453,10 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
         ..add(_item(t, 'forceStop', '强制结束', 'Force stop'))
         ..add(_item(t, 'closeTab', '关闭此终端', 'Close this terminal'));
     } else if (session is PtyShellSession) {
+      // The Debian one gets this entry with the other Debian items below.
+      if (!_isDebian(session)) {
+        entries.add(_item(t, 'startDir', '启动目录…', 'Start directory…'));
+      }
       entries
         ..add(_item(t, 'interrupt', '中断 (SIGINT)', 'Interrupt (SIGINT)'))
         ..add(_item(t, 'forceStop', '强制结束', 'Force stop'))
