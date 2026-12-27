@@ -96,6 +96,9 @@ jobs:
 
       - run: flutter pub get
 
+      - name: Patch proot (load programs where HarmonyOS allows it, exit 182)
+        run: python3 tool/patch_proot_address.py
+
       - name: Patch flutter_pty2 (open the PTY slave without /dev/pts)
         run: python3 tool/patch_flutter_pty2.py
 
