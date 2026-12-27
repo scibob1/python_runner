@@ -12,6 +12,7 @@ import '../application/terminal/session_manager.dart';
 import '../application/terminal/terminal_session.dart';
 import 'install_packages_dialog.dart';
 import 'pages/terminal_hub_page.dart';
+import 'shim_build_section.dart';
 import 'ssh_text.dart';
 
 /// The file whose presence turns on the script retry after proot exit 182.
@@ -158,6 +159,8 @@ class _ExperimentalPageState extends State<ExperimentalPage> {
             enabled: !_busy,
             onTap: () => unawaited(_runInDebian(repairInstallCommand())),
           ),
+          const Divider(),
+          const ShimBuildSection(),
         ],
       ),
     );
