@@ -596,7 +596,14 @@ class LinuxLikeRuntimeManager(private val context: Context) {
             appendLine("    '__cached__': None,")
             appendLine("    '__builtins__': builtins,")
             appendLine("}")
-            appendLine("exec(_code, _globals)")
+            // pickle looks functions up in sys.modules['__main__'], so the script has to
+            // run in that module or multiprocessing cannot send its own functions.
+            appendLine("import types")
+            appendLine("_launcher_main = sys.modules.get('__main__')")
+            appendLine("_script_main = types.ModuleType('__main__')")
+            appendLine("_script_main.__dict__.update(_globals)")
+            appendLine("sys.modules['__main__'] = _script_main")
+            appendLine("exec(_code, _script_main.__dict__)")
         }
         return code
     }
