@@ -77,8 +77,9 @@ jobs:
       - name: Patch flutter_pty2 (open the PTY slave without /dev/pts)
         run: python3 tool/patch_flutter_pty2.py
 
+      # Retried once: a dependency download can fail by chance.
       - name: Build debug APK
-        run: flutter build apk --debug
+        run: flutter build apk --debug || { echo "::warning::debug build failed once, retrying"; flutter build apk --debug; }
 
       # Only the app module: plugin modules (e.g. url_launcher_android) ship Robolectric
       # tests that need Java 21 and are not ours to gate on.
