@@ -12,6 +12,13 @@ import 'debian_shell_support.dart';
 /// PROOT_VERBOSE, keeping the system calls of the first process that failed.
 const int prootLoaderExitCode = 182;
 
+/// The loader of tool/build_proot_loader.py, packed next to libproot.so. It
+/// tries a failed mapping again and says so on stderr.
+const String retryLoaderName = 'libprootloader_log.so';
+
+String retryLoaderPath(DebianShellLaunch launch) =>
+    '${File(launch.executable).parent.path}/$retryLoaderName';
+
 /// The guest script: [runs] starts of `ls`, one line per failure and a total.
 String probeScript(int runs, {bool stopAtFirstFailure = false}) =>
     'i=0; f=0; while [ \$i -lt $runs ]; do i=\$((i+1)); '
@@ -85,6 +92,20 @@ class ProbeRound {
   bool finished = false;
   int? exitCode;
 
+  /// Mappings that only worked after trying again, and the most attempts one took.
+  int retried = 0;
+  int mostAttempts = 0;
+
+  static final RegExp _retried = RegExp(r'PRLOADER-RETRIED (\d+)');
+
+  void addError(String line) {
+    for (final match in _retried.allMatches(line)) {
+      retried++;
+      final attempts = int.parse(match.group(1)!);
+      if (attempts > mostAttempts) mostAttempts = attempts;
+    }
+  }
+
   int get failureCount => failures.values.fold(0, (a, b) => a + b);
 
   void addOutput(String line) {
@@ -108,7 +129,9 @@ class ProbeRound {
         ? ''
         : ' (not finished, proot exit ${exitCode ?? 'killed: time limit'})';
     return 'runs=$runs failures=$failureCount'
-        '${codes.isEmpty ? '' : ' [$codes]'}$end';
+        '${codes.isEmpty ? '' : ' [$codes]'}'
+        '${retried == 0 ? '' : ' retried=$retried (most attempts $mostAttempts)'}'
+        '$end';
   }
 }
 
@@ -117,12 +140,14 @@ Future<ProbeRound> runProbeRound(
   DebianShellLaunch launch,
   String script, {
   int? verbose,
+  String? loader,
   void Function(String line)? onTrace,
   Duration limit = const Duration(minutes: 3),
 }) async {
   final environment = <String, String>{...launch.environment}
     ..remove('PROOT_VERBOSE');
   if (verbose != null) environment['PROOT_VERBOSE'] = '$verbose';
+  if (loader != null) environment['PROOT_LOADER'] = loader;
   final command = launch.scriptCommand(script);
   final process = await Process.start(
     command.first,
@@ -145,7 +170,10 @@ Future<ProbeRound> runProbeRound(
     await process.stdin.close();
     await Future.wait(<Future<void>>[
       read(process.stdout, round.addOutput),
-      read(process.stderr, (line) => onTrace?.call(line)),
+      read(process.stderr, (line) {
+        round.addError(line);
+        onTrace?.call(line);
+      }),
     ]);
     final code = await process.exitCode;
     round.exitCode = timedOut ? null : code;
@@ -155,17 +183,21 @@ Future<ProbeRound> runProbeRound(
   return round;
 }
 
-/// The text to copy out of the probe page.
+/// The text to copy out of the probe page. [retry] is null without that loader;
+/// [traced] is null when there was nothing left to trace.
 String probeReport({
   required bool compatMode,
   required ProbeRound quiet,
-  required ProbeRound traced,
+  required ProbeRound? retry,
+  required ProbeRound? traced,
   required ProotTraceCollector trace,
 }) {
   final out = StringBuffer()
     ..writeln('proot loader probe (compat=$compatMode)')
-    ..writeln('quiet: ${quiet.describe()}')
-    ..writeln('traced: ${traced.describe()}');
+    ..writeln('original loader: ${quiet.describe()}')
+    ..writeln('retry loader: ${retry?.describe() ?? 'not in this APK'}');
+  if (traced == null) return out.toString();
+  out.writeln('traced: ${traced.describe()}');
   final failed = trace.failed;
   if (failed != null) {
     out.writeln('--- failed process ---');

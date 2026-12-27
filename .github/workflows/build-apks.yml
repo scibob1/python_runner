@@ -62,6 +62,9 @@ jobs:
 
       - run: flutter pub get
 
+      - name: Build the proot loader that retries (compared by the exit 182 probe)
+        run: python3 tool/build_proot_loader.py
+
       - name: Patch flutter_pty2 (open the PTY slave without /dev/pts)
         run: python3 tool/patch_flutter_pty2.py
 

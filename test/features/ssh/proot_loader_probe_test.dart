@@ -35,6 +35,14 @@ void main() {
     expect(round.describe(), 'runs=10 failures=2 [182×2]');
   });
 
+  test('counts the mappings the retry loader had to repeat', () {
+    final round = ProbeRound()
+      ..addError('PRLOADER-RETRIED 02')
+      ..addError('noise PRLOADER-RETRIED 05')
+      ..addOutput('PROBE-DONE 4 0');
+    expect(round.describe(), 'runs=4 failures=0 retried=2 (most attempts 5)');
+  });
+
   test('a round runs the script in the guest shell', () async {
     const launch = DebianShellLaunch(
       command: <String>['/usr/bin/env', '/bin/sh', '-i'],
