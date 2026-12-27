@@ -7,8 +7,9 @@ import java.io.File
  * open or map the program it was asked to start. On HarmonyOS this shows up as a script that
  * "fails" after ~0.3 s without printing anything and runs fine when started again.
  *
- * The run is retried a couple of times, and every failure leaves a short post-mortem in the
- * script error log so the real cause can be found.
+ * The main cause was proot's load address (see tool/patch_proot_address.py), so retrying is now
+ * an experimental switch, off by default. When on, the run is retried a couple of times and every
+ * failure leaves a short post-mortem in the script error log.
  */
 internal object ProotLoaderFailure {
     const val EXIT_CODE = 182
@@ -18,15 +19,26 @@ internal object ProotLoaderFailure {
     /** A real script needs far longer than this just to start Python under proot. */
     private const val EARLY_MILLIS = 3_000L
 
+    /** Written by the experimental page (experimental_page.dart) into the files directory. */
+    const val RETRY_MARKER = "auto_retry_182"
+
+    /** On Android java.io.tmpdir is the cache directory, a sibling of the files directory. */
+    fun retryMarker(tmpDir: String): File = File(File(tmpDir).parentFile, "files/$RETRY_MARKER")
+
+    private fun retryEnabled(): Boolean =
+        System.getProperty("java.io.tmpdir")?.let { retryMarker(it).isFile } == true
+
     fun shouldRetry(
         exitCode: Int,
         elapsedMillis: Long,
         producedOutput: Boolean,
         stopRequested: Boolean,
         timedOut: Boolean,
-        attempt: Int
+        attempt: Int,
+        enabled: Boolean = retryEnabled()
     ): Boolean =
-        exitCode == EXIT_CODE &&
+        enabled &&
+            exitCode == EXIT_CODE &&
             elapsedMillis < EARLY_MILLIS &&
             !producedOutput &&
             !stopRequested &&

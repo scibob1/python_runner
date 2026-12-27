@@ -19,8 +19,9 @@ class ProotLoaderFailureTest {
         output: Boolean = false,
         stop: Boolean = false,
         timeout: Boolean = false,
-        attempt: Int = 1
-    ) = ProotLoaderFailure.shouldRetry(exitCode, elapsed, output, stop, timeout, attempt)
+        attempt: Int = 1,
+        enabled: Boolean = true
+    ) = ProotLoaderFailure.shouldRetry(exitCode, elapsed, output, stop, timeout, attempt, enabled)
 
     @Test
     fun anEarlySilentLoaderFailureIsRetried() {
@@ -38,6 +39,19 @@ class ProotLoaderFailureTest {
         assertFalse(retry(stop = true))
         assertFalse(retry(timeout = true))
         assertFalse(retry(attempt = ProotLoaderFailure.MAX_RETRIES + 1))
+    }
+
+    @Test
+    fun nothingIsRetriedWhileTheSwitchIsOff() {
+        assertFalse(retry(enabled = false))
+    }
+
+    @Test
+    fun theSwitchFileIsInTheFilesDirectoryNextToTheCache() {
+        assertEquals(
+            File("/data/user/0/app/files/auto_retry_182"),
+            ProotLoaderFailure.retryMarker("/data/user/0/app/cache")
+        )
     }
 
     @Test
