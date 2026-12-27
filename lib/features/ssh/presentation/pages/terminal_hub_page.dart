@@ -11,7 +11,6 @@ import '../../application/python_launch.dart';
 import '../../application/ssh_connection.dart' show HostKeyPrompt;
 import '../../application/ssh_profile_store.dart';
 import '../../application/terminal_mode_prefs.dart';
-import '../../application/terminal/debian_package_install.dart';
 import '../../application/terminal/debian_shell_session.dart';
 import '../../application/terminal/local_shell_session.dart';
 import '../../application/terminal/pty_shell_session.dart';
@@ -19,12 +18,10 @@ import '../../application/terminal/session_manager.dart';
 import '../../application/terminal/terminal_copy_support.dart';
 import '../../application/terminal/terminal_session.dart';
 import '../../domain/ssh_profile.dart';
-import '../debian_runtime_settings.dart';
-import '../install_packages_dialog.dart';
 import '../python_launcher.dart' as launcher;
-import '../python_run_dialogs.dart';
+import '../experimental_page.dart';
 import '../ssh_text.dart';
-import '../terminal_mode_dialog.dart';
+import '../terminal_options_page.dart';
 import '../widgets/terminal_pane.dart';
 import 'ssh_profiles_page.dart';
 import 'terminal_logs_page.dart';
@@ -114,9 +111,8 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
       .toList();
 
   @override
-  Future<String> readScript(String name) => ref
-      .read(scriptWorkspaceControllerProvider.notifier)
-      .readScript(name);
+  Future<String> readScript(String name) =>
+      ref.read(scriptWorkspaceControllerProvider.notifier).readScript(name);
 
   @override
   Future<String?> askSecret(String title) async {
@@ -211,7 +207,8 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
   // ── actions ──
 
   void _toast(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _newLocal() async {
@@ -412,118 +409,50 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
       session is DebianShellSession ||
       (session is PtyShellSession && session.kind == 'debian-pty');
 
-  /// Types [command] into the Debian shell, if it is running.
-  bool _typeIntoDebian(TerminalSession session, String command) {
-    if (!session.isAlive) {
-      final t = SshText.of(context);
-      _toast(t('终端没有在运行', 'The terminal is not running'));
-      return false;
-    }
-    session.sendText(command);
-    return true;
-  }
-
-  Future<void> _installPackages(TerminalSession session) async {
-    final names = await showInstallPackagesDialog(context);
-    if (names == null || names.isEmpty || !mounted) return;
-    _typeIntoDebian(session, installPackagesCommand(names));
-  }
-
   PopupMenuItem<String> _item(SshText t, String value, String zh, String en) {
     return PopupMenuItem<String>(value: value, child: Text(t(zh, en)));
   }
 
-  /// The ⋮ menu: what is offered depends on the kind of the current session.
+  /// The ⋮ menu: the session itself, its text, then the pages behind it.
+  /// Restart / reconnect has its own button next to it.
   List<PopupMenuEntry<String>> _menuEntries(
     SshText t,
     TerminalSession? session,
   ) {
     final entries = <PopupMenuEntry<String>>[];
-    if (session is LocalShellSession) {
-      entries
-        ..add(_item(t, 'startDir', '启动目录…', 'Start directory…'))
-        ..add(_item(t, 'scriptDir', '脚本工作目录', 'Script working directory'))
-        ..add(_item(t, 'help', '内置命令说明', 'Built-in commands'))
-        ..add(_item(t, 'interrupt', '中断 (SIGINT)', 'Interrupt (SIGINT)'))
-        ..add(_item(t, 'forceStop', '强制结束', 'Force stop'))
-        ..add(_item(t, 'closeTab', '关闭此终端', 'Close this terminal'));
-    } else if (session is DebianShellSession) {
-      entries
-        ..add(_item(t, 'interrupt', '中断 (SIGINT)', 'Interrupt (SIGINT)'))
-        ..add(_item(t, 'forceStop', '强制结束', 'Force stop'))
-        ..add(_item(t, 'closeTab', '关闭此终端', 'Close this terminal'));
-    } else if (session is PtyShellSession) {
-      // The Debian one gets this entry with the other Debian items below.
-      if (!_isDebian(session)) {
-        entries.add(_item(t, 'startDir', '启动目录…', 'Start directory…'));
-      }
-      entries
-        ..add(_item(t, 'interrupt', '中断 (SIGINT)', 'Interrupt (SIGINT)'))
-        ..add(_item(t, 'forceStop', '强制结束', 'Force stop'))
-        ..add(_item(t, 'reconnect', '重新启动', 'Restart'))
-        ..add(_item(t, 'closeTab', '关闭此终端', 'Close this terminal'));
-    } else if (session != null) {
-      entries
-        ..add(_item(t, 'disconnect', '断开连接', 'Disconnect'))
-        ..add(_item(t, 'reconnect', '重新连接', 'Reconnect'))
-        ..add(_item(t, 'interrupt', '中断', 'Interrupt'));
-    }
-    if (_isDebian(session)) {
-      entries
-        ..add(const PopupMenuDivider())
-        ..add(_item(t, 'startDir', '启动目录…', 'Start directory…'))
-        ..add(_item(t, 'installPackage', '安装软件包…', 'Install packages…'))
-        ..add(_item(t, 'repairInstall', '修复安装状态', 'Repair install state'));
-    }
+    final shell =
+        session is LocalShellSession ||
+        session is DebianShellSession ||
+        session is PtyShellSession;
     if (session != null) {
+      entries.add(_item(t, 'interrupt', '中断 (SIGINT)', 'Interrupt (SIGINT)'));
+      entries.add(
+        shell
+            ? _item(t, 'forceStop', '强制结束', 'Force stop')
+            : _item(t, 'disconnect', '断开连接', 'Disconnect'),
+      );
       entries
+        ..add(_item(t, 'closeTab', '关闭此终端', 'Close this terminal'))
         ..add(const PopupMenuDivider())
         ..add(_item(t, 'copyAll', '复制全部', 'Copy all'))
         ..add(_item(t, 'clear', '清屏', 'Clear screen'))
-        ..add(_item(t, 'export', '导出本会话日志', 'Export this session log'));
+        ..add(_item(t, 'export', '导出本会话日志', 'Export this session log'))
+        ..add(const PopupMenuDivider());
     }
-    entries
-      ..add(const PopupMenuDivider())
-      ..add(_item(t, 'terminalMode', '终端模式…', 'Terminal mode…'))
-      ..add(
-        _item(
-          t,
-          'debianSettings',
-          'Debian 运行时设置…',
-          'Debian runtime settings…',
-        ),
-      )
-      ..add(_item(t, 'debianDiagnostics', '运行时诊断', 'Runtime diagnostics'));
+    if (session is LocalShellSession) {
+      entries
+        ..add(_item(t, 'scriptDir', '脚本工作目录', 'Script working directory'))
+        ..add(_item(t, 'help', '内置命令说明', 'Built-in commands'));
+    }
+    if (_isDebian(session)) {
+      entries.add(_item(t, 'experimental', '实验功能…', 'Experimental…'));
+    }
+    entries.add(_item(t, 'settings', '终端设置…', 'Terminal settings…'));
     return entries;
   }
 
   Future<void> _onMenu(String value, TerminalSession? session) async {
     switch (value) {
-      case 'startDir':
-        final t = SshText.of(context);
-        final debian = _isDebian(session);
-        final changed = await showLocalShellSettingsDialog(
-          context,
-          forDebian: debian,
-        );
-        if (!mounted) return;
-        if (changed && debian) {
-          // A restart would kill whatever is running in the guest.
-          _toast(
-            t(
-              '启动目录已保存，新开的 Debian 终端生效',
-              'Start directory saved for new Debian terminals',
-            ),
-          );
-        } else if (changed && session != null) {
-          _toast(
-            t(
-              '启动目录已保存，正在重启此终端',
-              'Start directory saved, restarting this terminal',
-            ),
-          );
-          unawaited(session.restart());
-        }
       case 'scriptDir':
         await _enterScriptDir(session);
       case 'help':
@@ -533,35 +462,30 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
       case 'forceStop':
       case 'disconnect':
         await session?.close();
-      case 'reconnect':
-        if (session != null) unawaited(session.restart());
       case 'closeTab':
         if (session != null) await _closeSession(session);
-      case 'installPackage':
-        if (session != null) await _installPackages(session);
-      case 'repairInstall':
-        if (session != null) _typeIntoDebian(session, repairInstallCommand());
       case 'copyAll':
         if (session != null) await _copyAllText(session);
       case 'clear':
         session?.terminal.write('\x1b[3J\x1b[2J\x1b[H');
       case 'export':
         if (session != null) await _exportSessionLog(session);
-      case 'terminalMode':
-        await showTerminalModeDialog(context);
-      case 'debianSettings':
-        await showDebianRuntimeSettingsDialog(context);
-      case 'debianDiagnostics':
-        await openDebianDiagnostics(context);
+      case 'experimental':
+        await Navigator.push<void>(
+          context,
+          MaterialPageRoute<void>(builder: (_) => const ExperimentalPage()),
+        );
+      case 'settings':
+        await openTerminalOptions(context);
     }
   }
 
   Color _statusColor(TerminalSessionStatus status) => switch (status) {
-        TerminalSessionStatus.running => Colors.greenAccent,
-        TerminalSessionStatus.connecting => Colors.amber,
-        TerminalSessionStatus.failed => Colors.redAccent,
-        _ => Colors.grey,
-      };
+    TerminalSessionStatus.running => Colors.greenAccent,
+    TerminalSessionStatus.connecting => Colors.amber,
+    TerminalSessionStatus.failed => Colors.redAccent,
+    _ => Colors.grey,
+  };
 
   PreferredSizeWidget _buildTabs(
     List<TerminalSession> sessions,
@@ -643,9 +567,7 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
             tooltip: t('日志', 'Logs'),
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute<void>(
-                builder: (_) => const TerminalLogsPage(),
-              ),
+              MaterialPageRoute<void>(builder: (_) => const TerminalLogsPage()),
             ),
           ),
           if (active != null)

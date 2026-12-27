@@ -5,11 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../application/terminal/debian_shell_bridge.dart';
-import 'experimental_page.dart';
-import 'loader_probe_page.dart';
 import 'ssh_text.dart';
-import 'ui_cost_dialog.dart';
-import 'warm_runtime_dialog.dart';
 
 /// Preference key of the proot compatibility mode (PROOT_NO_SECCOMP=1). The native side
 /// reads the same store (as `flutter.` + this key) every time it starts proot; default on.
@@ -20,105 +16,12 @@ Future<bool> loadDebianCompatMode() async {
   return prefs.getBool(debianCompatModeKey) ?? true;
 }
 
-/// The compatibility-mode switch and a shortcut to the runtime diagnostics.
-Future<void> showDebianRuntimeSettingsDialog(BuildContext context) async {
-  final compat = await loadDebianCompatMode();
-  if (!context.mounted) return;
-  await showDialog<void>(
-    context: context,
-    builder: (_) => _DebianSettingsDialog(initialCompat: compat),
-  );
-}
-
 /// Shows what the Debian runtime reports about itself, ready to copy.
 Future<void> openDebianDiagnostics(BuildContext context) {
   return Navigator.push(
     context,
     MaterialPageRoute<void>(builder: (_) => const DebianDiagnosticsPage()),
   );
-}
-
-class _DebianSettingsDialog extends StatefulWidget {
-  const _DebianSettingsDialog({required this.initialCompat});
-
-  final bool initialCompat;
-
-  @override
-  State<_DebianSettingsDialog> createState() => _DebianSettingsDialogState();
-}
-
-class _DebianSettingsDialogState extends State<_DebianSettingsDialog> {
-  late bool _compat = widget.initialCompat;
-
-  Future<void> _setCompat(bool value) async {
-    setState(() => _compat = value);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(debianCompatModeKey, value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = SshText.of(context);
-    return AlertDialog(
-      title: Text(t('Debian 运行时设置', 'Debian runtime settings')),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(t('兼容模式', 'Compatibility mode')),
-            subtitle: Text(
-              t(
-                '以 PROOT_NO_SECCOMP=1 运行 proot。在鸿蒙上关闭它会让 getcwd 等调用返回“功能未实现”。对之后新开的 Debian 终端和脚本生效，已打开的终端需要重启。',
-                'Runs proot with PROOT_NO_SECCOMP=1. On HarmonyOS turning it off makes getcwd and similar calls fail with "Function not implemented". Applies to Debian terminals and scripts started afterwards; restart open terminals.',
-              ),
-            ),
-            value: _compat,
-            onChanged: _setCompat,
-          ),
-          const SizedBox(height: 4),
-          OutlinedButton.icon(
-            onPressed: () => showWarmRuntimeDialog(context),
-            icon: const Icon(Icons.local_fire_department_outlined),
-            label: Text(t('预热运行环境…', 'Warm runtime…')),
-          ),
-          OutlinedButton.icon(
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const ExperimentalPage()),
-            ),
-            icon: const Icon(Icons.science_outlined),
-            label: Text(t('实验功能…', 'Experimental…')),
-          ),
-          OutlinedButton.icon(
-            onPressed: () => openDebianDiagnostics(context),
-            icon: const Icon(Icons.fact_check_outlined),
-            label: Text(t('运行时诊断', 'Runtime diagnostics')),
-          ),
-          OutlinedButton.icon(
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const LoaderProbePage()),
-            ),
-            icon: const Icon(Icons.bug_report_outlined),
-            label: Text(t('退出码 182 探测', 'Exit 182 probe')),
-          ),
-          OutlinedButton.icon(
-            onPressed: () => showUiCostDialog(context),
-            icon: const Icon(Icons.timer_outlined),
-            label: Text(t('耗时统计', 'Time spent')),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(t('关闭', 'Close')),
-        ),
-      ],
-    );
-  }
 }
 
 /// Every key/value the Debian runtime reports: paths, whether files are executable, the
