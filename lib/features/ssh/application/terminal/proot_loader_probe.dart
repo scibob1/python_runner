@@ -13,7 +13,7 @@ import 'debian_shell_support.dart';
 const int prootLoaderExitCode = 182;
 
 /// The loader of tool/build_proot_loader.py, packed next to libproot.so. It
-/// tries a failed mapping again and says so on stderr.
+/// tries other ways when a mapping fails and says so on stderr.
 const String retryLoaderName = 'libprootloader_log.so';
 
 String retryLoaderPath(DebianShellLaunch launch) =>
@@ -92,18 +92,23 @@ class ProbeRound {
   bool finished = false;
   int? exitCode;
 
-  /// Mappings that only worked after trying again, and the most attempts one took.
-  int retried = 0;
-  int mostAttempts = 0;
+  /// Failed mappings that the loader got around, by the way that worked.
+  final Map<String, int> fixes = <String, int>{};
 
-  static final RegExp _retried = RegExp(r'PRLOADER-RETRIED (\d+)');
+  /// What the loader said about the first mapping that failed.
+  final List<String> diagnostic = <String>[];
+  bool _collecting = false;
+
+  static final RegExp _fixed = RegExp(r'PRLOADER-FIXED (\w+)');
 
   void addError(String line) {
-    for (final match in _retried.allMatches(line)) {
-      retried++;
-      final attempts = int.parse(match.group(1)!);
-      if (attempts > mostAttempts) mostAttempts = attempts;
+    if (line.contains('PRLOADER-FAIL') && diagnostic.isEmpty) {
+      _collecting = true;
     }
+    if (_collecting && diagnostic.length < 150) diagnostic.add(line);
+    final how = _fixed.firstMatch(line)?.group(1);
+    if (how != null) fixes[how] = (fixes[how] ?? 0) + 1;
+    if (how != null || line.contains('PRLOADER-GIVEUP')) _collecting = false;
   }
 
   int get failureCount => failures.values.fold(0, (a, b) => a + b);
@@ -130,7 +135,7 @@ class ProbeRound {
         : ' (not finished, proot exit ${exitCode ?? 'killed: time limit'})';
     return 'runs=$runs failures=$failureCount'
         '${codes.isEmpty ? '' : ' [$codes]'}'
-        '${retried == 0 ? '' : ' retried=$retried (most attempts $mostAttempts)'}'
+        '${fixes.isEmpty ? '' : ' fixed: ${fixes.entries.map((e) => '${e.key}×${e.value}').join(', ')}'}'
         '$end';
   }
 }
@@ -183,19 +188,23 @@ Future<ProbeRound> runProbeRound(
   return round;
 }
 
-/// The text to copy out of the probe page. [retry] is null without that loader;
+/// The text to copy out of the probe page. [fallback] is null without that loader;
 /// [traced] is null when there was nothing left to trace.
 String probeReport({
   required bool compatMode,
   required ProbeRound quiet,
-  required ProbeRound? retry,
+  required ProbeRound? fallback,
   required ProbeRound? traced,
   required ProotTraceCollector trace,
 }) {
   final out = StringBuffer()
     ..writeln('proot loader probe (compat=$compatMode)')
     ..writeln('original loader: ${quiet.describe()}')
-    ..writeln('retry loader: ${retry?.describe() ?? 'not in this APK'}');
+    ..writeln('fallback loader: ${fallback?.describe() ?? 'not in this APK'}');
+  if (fallback != null && fallback.diagnostic.isNotEmpty) {
+    out.writeln('--- first failed mapping ---');
+    fallback.diagnostic.forEach(out.writeln);
+  }
   if (traced == null) return out.toString();
   out.writeln('traced: ${traced.describe()}');
   final failed = trace.failed;

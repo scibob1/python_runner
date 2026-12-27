@@ -40,18 +40,22 @@ class _LoaderProbePageState extends State<LoaderProbePage> {
       final quiet = await runProbeRound(launch, probeScript(200));
       final path = retryLoaderPath(launch);
       final loader = await File(path).exists() ? path : null;
-      ProbeRound? retry;
+      ProbeRound? fallback;
       if (loader != null) {
         say(
-          '第 2 步：重试加载器跑 200 次…\n${quiet.describe()}',
-          'Step 2: 200 runs with the retry loader…\n${quiet.describe()}',
+          '第 2 步：新加载器跑 200 次…\n${quiet.describe()}',
+          'Step 2: 200 runs with the new loader…\n${quiet.describe()}',
         );
-        retry = await runProbeRound(launch, probeScript(200), loader: loader);
+        fallback = await runProbeRound(
+          launch,
+          probeScript(200),
+          loader: loader,
+        );
       }
       final trace = ProotTraceCollector();
       ProbeRound? traced;
       // Only a failure that is still there is worth the slow, verbose round.
-      final last = retry ?? quiet;
+      final last = fallback ?? quiet;
       if (last.failureCount > 0 || !last.finished) {
         say('第 3 步：抓取一次失败的系统调用（较慢）…', 'Step 3: tracing one failure (slower)…');
         traced = await runProbeRound(
@@ -65,7 +69,7 @@ class _LoaderProbePageState extends State<LoaderProbePage> {
       result = probeReport(
         compatMode: launch.compatMode,
         quiet: quiet,
-        retry: retry,
+        fallback: fallback,
         traced: traced,
         trace: trace,
       );
