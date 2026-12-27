@@ -62,7 +62,7 @@ class _ShimBuildSectionState extends State<ShimBuildSection> {
       ),
       ShimBuildStatus.noGcc => t(
         'Debian 里没有 gcc。用本页的“安装 Debian 软件包”安装 gcc libc6-dev，然后再点编译。',
-        'Debian has no gcc. Install gcc libc6-dev with \"Install Debian packages\" on this page, then build again.',
+        'Debian has no gcc. Install gcc libc6-dev with "Install Debian packages" on this page, then build again.',
       ),
       ShimBuildStatus.failed => t('编译失败。', 'The build failed.'),
       ShimBuildStatus.busy => t(
@@ -84,7 +84,7 @@ class _ShimBuildSectionState extends State<ShimBuildSection> {
           Text(
             t(
               '这台手机上，在 Debian 里直接运行以 #! 开头的脚本会报“bad interpreter: Bad address”，apt 的签名检查、dpkg 的安装脚本、./configure 都会因此失败。装上这个小库后，脚本改由解释器直接启动。',
-              'On this phone, running a script that starts with #! directly inside Debian fails with \"bad interpreter: Bad address\", which breaks apt signature checks, dpkg install scripts and ./configure. With this small library, scripts are started through their interpreter instead.',
+              'On this phone, running a script that starts with #! directly inside Debian fails with "bad interpreter: Bad address", which breaks apt signature checks, dpkg install scripts and ./configure. With this small library, scripts are started through their interpreter instead.',
             ),
             style: note,
           ),

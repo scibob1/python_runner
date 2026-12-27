@@ -21,7 +21,6 @@ import '../../domain/ssh_profile.dart';
 import '../python_launcher.dart' as launcher;
 import '../experimental_page.dart';
 import '../ssh_text.dart';
-import '../terminal_options_page.dart';
 import '../widgets/terminal_pane.dart';
 import 'ssh_profiles_page.dart';
 import 'terminal_logs_page.dart';
