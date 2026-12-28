@@ -71,6 +71,7 @@ class SessionLogger {
     this.flushDelay = const Duration(seconds: 1),
     this.typingHold = const Duration(seconds: 5),
     this.columns,
+    this.recording,
   });
 
   final String sessionId;
@@ -82,6 +83,11 @@ class SessionLogger {
 
   /// Width of the terminal window in columns, if known.
   final int Function()? columns;
+
+  /// Whether the terminal log is being written. When it is not, output is only
+  /// looked at for password prompts: [expectingSecret] also keeps what the AI
+  /// types out of the AI logs, which are always written.
+  final bool Function()? recording;
 
   /// Applied to every block of output text before it is written to the log
   /// (the screen is not affected). SSH sessions use it to keep the server's
@@ -289,6 +295,10 @@ class SessionLogger {
     _timer?.cancel();
     _timer = null;
     if (_out.isEmpty) return;
+    if (!(recording?.call() ?? true)) {
+      _onlyNoticeSecretPrompt();
+      return;
+    }
     // Output logged in the middle of a line being typed: the screen line can no
     // longer be rebuilt from what is held back.
     if (echoOf == null && _typing) _promptLine = null;
@@ -329,6 +339,21 @@ class SessionLogger {
         d: trimmed,
       ),
     );
+  }
+
+  /// The cheap version of [flushOutput]: the end of the held-back output is
+  /// checked for a password prompt and everything is dropped.
+  void _onlyNoticeSecretPrompt() {
+    final raw = _out.toString();
+    _out.clear();
+    _pendingEcho = null;
+    _pendingEchoPrompt = null;
+    _promptLine = null;
+    _lastScreenLine = '';
+    final end = raw.length > 1000 ? raw.substring(raw.length - 1000) : raw;
+    final text = terminalText(end, columns: _width);
+    final tail = text.length > 160 ? text.substring(text.length - 160) : text;
+    if (_secretPrompt.hasMatch(tail)) _expectSecret = true;
   }
 
   void dispose() {
