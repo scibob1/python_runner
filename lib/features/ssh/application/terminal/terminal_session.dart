@@ -12,7 +12,10 @@ import '../log/terminal_logs.dart';
 import '../log/ui_cost.dart';
 import '../python_launch.dart';
 import '../ssh_connection.dart' show HostKeyPrompt;
+import 'output_ring.dart';
 import 'wrap_aware_echo.dart';
+
+export 'output_ring.dart';
 
 /// What a session needs from the screen it is shown on: dialogs, and the
 /// run console for the built-in `python` command. A session started while no
@@ -30,63 +33,6 @@ abstract interface class TerminalHost {
 }
 
 enum TerminalSessionStatus { idle, connecting, running, closed, failed }
-
-class OutputSlice {
-  const OutputSlice({
-    required this.text,
-    required this.next,
-    required this.dropped,
-  });
-
-  final String text;
-
-  /// Cursor to pass to the next read.
-  final int next;
-
-  /// True when output before the requested cursor was already discarded.
-  final bool dropped;
-}
-
-/// The most recent plain-text output of a session, addressed by a cursor that
-/// only grows. Lets an AI read "what is new since last time".
-class OutputRing {
-  OutputRing({this.capacity = 200000});
-
-  final int capacity;
-  String _buffer = '';
-  int _start = 0;
-
-  /// Cursor just after the newest character.
-  int get end => _start + _buffer.length;
-
-  void append(String text) {
-    if (text.isEmpty) return;
-    _buffer += text;
-    if (_buffer.length > capacity) {
-      final cut = _buffer.length - capacity;
-      _buffer = _buffer.substring(cut);
-      _start += cut;
-    }
-  }
-
-  OutputSlice read(int from, {int maxChars = 20000}) {
-    var offset = from;
-    var dropped = false;
-    if (offset < _start) {
-      offset = _start;
-      dropped = true;
-    }
-    if (offset > end) offset = end;
-    final begin = offset - _start;
-    final stop =
-        begin + maxChars < _buffer.length ? begin + maxChars : _buffer.length;
-    return OutputSlice(
-      text: _buffer.substring(begin, stop),
-      next: _start + stop,
-      dropped: dropped,
-    );
-  }
-}
 
 /// How long after the app comes back to the foreground a connection that
 /// ends still counts as having been dropped while the app was away.
