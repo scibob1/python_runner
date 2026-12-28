@@ -8,6 +8,7 @@ import 'cast_store.dart';
 import 'log_record.dart';
 import 'log_redaction.dart';
 import 'segmented_log_store.dart';
+import 'terminal_channel_store.dart';
 import 'ui_cost.dart';
 
 /// Steps of connecting and checking a connection. Not recorded: what came of
@@ -54,9 +55,13 @@ class TerminalLogs {
       final support = await getApplicationSupportDirectory();
       final root = Directory('${support.path}/terminal_logs');
       for (final channel in LogChannel.values) {
-        _stores[channel] = SegmentedLogStore(
-          directory: Directory('${root.path}/${channel.dirName}'),
-        );
+        final directory = Directory('${root.path}/${channel.dirName}');
+        _stores[channel] = channel == LogChannel.terminal
+            ? TerminalChannelStore(
+                directory: directory,
+                casts: CastStore(Directory('${root.path}/casts')),
+              )
+            : SegmentedLogStore(directory: directory);
       }
       final prefs = await SharedPreferences.getInstance();
       _recordTerminal = prefs.getBool(_recordTerminalKey) ?? true;

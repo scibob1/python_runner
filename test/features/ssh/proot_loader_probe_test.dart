@@ -35,18 +35,6 @@ void main() {
     expect(round.describe(), 'runs=10 failures=2 [182×2]');
   });
 
-  test('keeps the first failed mapping and counts what fixed it', () {
-    final round = ProbeRound()
-      ..addError('PRLOADER-FAIL addr=1')
-      ..addError('3000000000-3000001000 r-xp')
-      ..addError('PRLOADER-FIXED copy')
-      ..addError('PRLOADER-FAIL addr=2')
-      ..addError('PRLOADER-FIXED copy')
-      ..addOutput('PROBE-DONE 4 0');
-    expect(round.diagnostic, hasLength(3));
-    expect(round.describe(), 'runs=4 failures=0 fixed: copy×2');
-  });
-
   test('a round runs the script in the guest shell', () async {
     const launch = DebianShellLaunch(
       command: <String>['/usr/bin/env', '/bin/sh', '-i'],

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -34,42 +33,25 @@ class _LoaderProbePageState extends State<LoaderProbePage> {
       final launch = await bridge.prepare();
       tempDir = launch.tempDir;
       say(
-        '第 1 步：原加载器跑 200 次…请保持在前台',
-        'Step 1: 200 runs with the original loader… keep the app in front',
+        '第 1 步：统计失败次数（200 次）…请保持在前台',
+        'Step 1: counting failures (200 runs)… keep the app in front',
       );
       final quiet = await runProbeRound(launch, probeScript(200));
-      final path = retryLoaderPath(launch);
-      final loader = await File(path).exists() ? path : null;
-      ProbeRound? fallback;
-      if (loader != null) {
-        say(
-          '第 2 步：新加载器跑 200 次…\n${quiet.describe()}',
-          'Step 2: 200 runs with the new loader…\n${quiet.describe()}',
-        );
-        fallback = await runProbeRound(
-          launch,
-          probeScript(200),
-          loader: loader,
-        );
-      }
       final trace = ProotTraceCollector();
       ProbeRound? traced;
-      // Only a failure that is still there is worth the slow, verbose round.
-      final last = fallback ?? quiet;
-      if (last.failureCount > 0 || !last.finished) {
-        say('第 3 步：抓取一次失败的系统调用（较慢）…', 'Step 3: tracing one failure (slower)…');
+      // Only a failure is worth the slow, verbose round.
+      if (quiet.failureCount > 0 || !quiet.finished) {
+        say('第 2 步：抓取一次失败的系统调用（较慢）…', 'Step 2: tracing one failure (slower)…');
         traced = await runProbeRound(
           launch,
           probeScript(150, stopAtFirstFailure: true),
           verbose: 4,
-          loader: loader,
           onTrace: trace.add,
         );
       }
       result = probeReport(
         compatMode: launch.compatMode,
         quiet: quiet,
-        fallback: fallback,
         traced: traced,
         trace: trace,
       );

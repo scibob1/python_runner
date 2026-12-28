@@ -114,6 +114,15 @@ class CastStore {
     }
   }
 
+  /// Removes recordings not written to since [cutoff].
+  Future<void> deleteBefore(DateTime cutoff) async {
+    for (final entry in await list()) {
+      if ((await entry.file.lastModified()).isBefore(cutoff)) {
+        await delete(entry);
+      }
+    }
+  }
+
   /// Drops the oldest recordings until a new full one fits.
   Future<void> makeRoom() async {
     final entries = await list();
@@ -196,6 +205,8 @@ class CastWriter {
       if (target == null || !enabled()) return;
       final file = File('${target.directory.path}/$name.cast');
       final out = StringBuffer();
+      // Deleted while the session is still open: start over, with a header.
+      if (_written > 0 && !await file.exists()) _written = 0;
       if (_written == 0) {
         await target.directory.create(recursive: true);
         await target.makeRoom();
@@ -210,8 +221,11 @@ class CastWriter {
       }
       for (final event in events) {
         final seconds = event.at.inMicroseconds / 1000000;
-        final line =
-            jsonEncode(<Object>[seconds, 'o', redactSecrets(event.data)]);
+        final line = jsonEncode(<Object>[
+          seconds,
+          'o',
+          redactSecrets(event.data),
+        ]);
         if (_written + out.length + line.length > target.maxFileBytes) {
           _full = true;
           out.writeln(
