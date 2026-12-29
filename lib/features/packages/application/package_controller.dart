@@ -242,7 +242,7 @@ class PackageController extends Notifier<PackageState> {
   ///
   /// 与 legacy ChangeNotifier 的差异：此处新增了入口并发守卫，拒绝在已有
   /// 安装进行中再次调用后端（legacy 仅在 repair/requirements 有此守卫，install
-  /// 没有）。这是有意的健壮性改进，[package_controller_test] 的\"并发安装拒绝\"
+  /// 没有）。这是有意的健壮性改进，[package_controller_test] 的"并发安装拒绝"
   /// 用例锁定此行为。
   Future<void> install(
     String name, {
