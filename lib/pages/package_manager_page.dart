@@ -39,7 +39,6 @@ class _PackageManagerPageState extends ConsumerState<PackageManagerPage>
   final _searchController = TextEditingController();
   late final TabController _tabController;
   String _searchQuery = '';
-  String? _indexUrl;
 
   @override
   void initState() {
@@ -52,33 +51,29 @@ class _PackageManagerPageState extends ConsumerState<PackageManagerPage>
     });
     Future.microtask(() {
       ref.read(packageControllerProvider.notifier).ensureLoaded();
-      _loadIndexUrl();
     });
   }
 
-  Future<void> _loadIndexUrl() async {
+  /// 每次安装时现读：本页常驻不销毁，缓存的值不会跟着设置里的修改变化。
+  Future<String?> _currentIndexUrl() async {
     final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() {
-      _indexUrl = prefs.getString('pypi_index_url');
-    });
+    return prefs.getString('pypi_index_url');
   }
 
-  void _install() {
+  Future<void> _install() async {
     final name = _packageController.text.trim();
     if (name.isEmpty || ref.read(packageControllerProvider).isInstalling) {
       return;
     }
     final version = _versionController.text.trim();
-    ref
-        .read(packageControllerProvider.notifier)
-        .install(
-          name,
-          version: version.isEmpty ? null : version,
-          indexUrl: _indexUrl,
-        );
+    final controller = ref.read(packageControllerProvider.notifier);
     _packageController.clear();
     _versionController.clear();
+    await controller.install(
+      name,
+      version: version.isEmpty ? null : version,
+      indexUrl: await _currentIndexUrl(),
+    );
   }
 
   Future<void> _installRequirementsFromFile(PackageState state) async {
@@ -130,7 +125,7 @@ class _PackageManagerPageState extends ConsumerState<PackageManagerPage>
         .installRequirementsFromContent(
           content: content,
           displayName: fileName,
-          indexUrl: _indexUrl,
+          indexUrl: await _currentIndexUrl(),
         );
   }
 
@@ -197,7 +192,11 @@ class _PackageManagerPageState extends ConsumerState<PackageManagerPage>
     if (!confirmed || !mounted) return;
     await ref
         .read(packageControllerProvider.notifier)
-        .repair(pkg.name, version: pkg.version, indexUrl: _indexUrl);
+        .repair(
+          pkg.name,
+          version: pkg.version,
+          indexUrl: await _currentIndexUrl(),
+        );
   }
 
   @override

@@ -7,7 +7,10 @@ class GuestDeviceNodesTest {
     @Test
     fun bindsSingleNodesAndNeverTheWholeDevDirectory() {
         assertEquals(
-            listOf("/dev/null", "/dev/zero", "/dev/urandom", "/dev/random"),
+            listOf(
+                "/dev/null", "/dev/zero", "/dev/urandom", "/dev/random",
+                "/sys/devices/system/cpu"
+            ),
             GuestDeviceNodes.present { true }
         )
     }
