@@ -497,6 +497,8 @@ class LinuxLikeRuntimeManager(private val context: Context) {
         // Host /proc: numpy/scipy/psutil read /proc/cpuinfo, /proc/self/* etc.; the rootfs
         // has no usable /proc of its own ("Can't read /proc/cpuinfo", readlink /proc/self/exe ENOENT).
         if (File("/proc").isDirectory) addBind(command, "/proc")
+        // Single device nodes, not all of /dev: the guest keeps its own /dev/shm.
+        GuestDeviceNodes.present().forEach { addBind(command, it) }
         if (resolvedWorkingDir.startsWith("/")) {
             val hostWorkingDir = File(resolvedWorkingDir)
             if (ensureWorkingDirExists && !hostWorkingDir.exists()) {
