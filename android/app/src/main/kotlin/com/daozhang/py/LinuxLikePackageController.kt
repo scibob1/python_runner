@@ -33,6 +33,7 @@ class LinuxLikePackageController(
     private fun runStagedPipInstall(
         pipArgs: List<String>,
         upgrade: Boolean,
+        onLine: (String) -> Unit,
         workingDir: String? = null
     ): LinuxLikeCommandResult {
         return LinuxLikePipStaging.withStagingDir(userSiteStagingDir) { staging ->
@@ -41,9 +42,11 @@ class LinuxLikePackageController(
             val command = linuxLikeRuntimeManager.buildPythonModuleCommand(
                 "pip",
                 args,
-                workingDir = workingDir
+                workingDir = workingDir,
+                environment = PipInstallLog.environment
             )
-            val result = runLinuxLikeCommandBlocking(command)
+            val result = runLinuxLikeCommandBlocking(command, onLine = onLine)
+            onLine(PipInstallLog.exitLine(result.exitCode))
             if (result.exitCode != 0) {
                 return@withStagingDir result
             }
@@ -55,20 +58,14 @@ class LinuxLikePackageController(
                 )
                 val kept = merged.skipped.filterNot { LinuxLikePipStaging.isMetaDir(it) }
                 if (kept.isNotEmpty()) {
-                    sendLog(
-                        "stdout",
-                        "提示: 以下已安装的项目未被替换（如需更新请使用修复）: ${kept.joinToString(", ")}",
-                        null
-                    )
+                    onLine("提示: 以下已安装的项目未被替换（如需更新请使用修复）: ${kept.joinToString(", ")}")
                 }
                 result
             } catch (e: Exception) {
-                LinuxLikeCommandResult(
-                    exitCode = 1,
-                    stdout = result.stdout,
-                    stderr = "安装文件合并失败，已回滚，已安装的包未被改动: " +
-                        "${e.javaClass.simpleName}: ${e.message}"
-                )
+                val message = "安装文件合并失败，已回滚，已安装的包未被改动: " +
+                    "${e.javaClass.simpleName}: ${e.message}"
+                onLine(message)
+                LinuxLikeCommandResult(exitCode = 1, stdout = result.stdout, stderr = message)
             }
         }
     }
@@ -120,6 +117,7 @@ class LinuxLikePackageController(
                 val commandResult = runStagedPipInstall(
                     args,
                     upgrade = false,
+                    onLine = { sendInstallProgress("requirements.txt", "installing", it) },
                     workingDir = target.workingDir
                 )
                 if (commandResult.exitCode == 0) {
@@ -217,7 +215,11 @@ class LinuxLikePackageController(
                 }
                 args.add(packageSpec)
                 sendInstallProgress(packageName, "installing", "开始安装 $packageSpec...")
-                val commandResult = runStagedPipInstall(args, upgrade = false)
+                val commandResult = runStagedPipInstall(
+                    args,
+                    upgrade = false,
+                    onLine = { sendInstallProgress(packageName, "installing", it) }
+                )
                 if (commandResult.exitCode == 0) {
                     sendInstallProgress(packageName, "正在校验 $packageName 是否已安装...", "正在校验 $packageName 是否已安装...")
                     val verifyResult = verifyLinuxLikePackageInstalled(packageName)
@@ -230,6 +232,7 @@ class LinuxLikePackageController(
                             .firstOrNull { it.isNotBlank() }
                             ?.trim()
                             ?: "pip show did not find $packageName after install"
+                        sendInstallProgress(packageName, "installing", verifyMessage)
                         sendInstallProgress(packageName, "error", "$packageSpec 安装后校验失败")
                         mainHandler.post {
                             result.error("1019", "Debian安装包校验失败: $verifyMessage", null)
@@ -278,7 +281,11 @@ class LinuxLikePackageController(
                 }
                 args.add(packageSpec)
                 sendInstallProgress(packageName, "repairing", "开始修复 $packageSpec...")
-                val commandResult = runStagedPipInstall(args, upgrade = true)
+                val commandResult = runStagedPipInstall(
+                    args,
+                    upgrade = true,
+                    onLine = { sendInstallProgress(packageName, "repairing", it) }
+                )
                 if (commandResult.exitCode == 0) {
                     sendInstallProgress(packageName, "repairing", "正在校验 $packageName 是否已恢复...")
                     val verifyResult = verifyLinuxLikePackageInstalled(packageName)
@@ -292,6 +299,7 @@ class LinuxLikePackageController(
                             .firstOrNull { it.isNotBlank() }
                             ?.trim()
                             ?: "pip show did not find $packageName after repair"
+                        sendInstallProgress(packageName, "repairing", verifyMessage)
                         sendInstallProgress(packageName, "error", "$packageSpec 修复后校验失败")
                         mainHandler.post {
                             result.error("1019", "Debian修复包校验失败: $verifyMessage", null)
@@ -1113,7 +1121,8 @@ class LinuxLikePackageController(
     private fun runLinuxLikeCommandBlocking(
         command: List<String>,
         environment: Map<String, String>? = null,
-        emitLogs: Boolean = true
+        emitLogs: Boolean = true,
+        onLine: ((String) -> Unit)? = null
     ): LinuxLikeCommandResult {
         val processBuilder = ProcessBuilder(command)
         processBuilder.redirectErrorStream(false)
@@ -1122,12 +1131,14 @@ class LinuxLikePackageController(
         val process = processBuilder.start()
         val stdout = StringBuilder()
         val stderr = StringBuilder()
-        val stdoutThread = collectProcessOutput(process.inputStream, "stdout", stdout, emitLogs)
-        val stderrThread = collectProcessOutput(process.errorStream, "stderr", stderr, emitLogs)
+        val stdoutThread = collectProcessOutput(process.inputStream, "stdout", stdout, emitLogs, onLine)
+        val stderrThread = collectProcessOutput(process.errorStream, "stderr", stderr, emitLogs, onLine)
+        // A log the person reads must not lose its last lines to a short join.
+        val joinMillis = if (onLine != null) 5000L else 500L
         return try {
             val exitCode = process.waitFor()
-            stdoutThread.join(500)
-            stderrThread.join(500)
+            stdoutThread.join(joinMillis)
+            stderrThread.join(joinMillis)
             LinuxLikeCommandResult(
                 exitCode = exitCode,
                 stdout = stdout.toString(),
@@ -1142,14 +1153,19 @@ class LinuxLikePackageController(
         inputStream: java.io.InputStream,
         type: String,
         buffer: StringBuilder,
-        emitLogs: Boolean
+        emitLogs: Boolean,
+        onLine: ((String) -> Unit)?
     ): Thread {
         return Thread {
             try {
                 BufferedReader(InputStreamReader(inputStream)).useLines { lines ->
                     lines.forEach { line ->
                         buffer.append(line).append('\n')
-                        if (emitLogs) sendLog(type, line, null)
+                        if (onLine != null) {
+                            onLine(line)
+                        } else if (emitLogs) {
+                            sendLog(type, line, null)
+                        }
                     }
                 }
             } catch (_: Exception) {

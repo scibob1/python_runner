@@ -15,7 +15,7 @@ import 'package_state.dart';
 /// - `ensureLoaded` 在同一后端下只触发一次真实加载。
 /// - 加载/安装使用 generation 防止旧请求覆盖新状态。
 /// - 安装进度流订阅由本 Controller 持有，`ref.onDispose` 释放。
-/// - 安装日志在成功/失败 5 秒后自动清空。
+/// - 安装日志在成功 5 秒后自动清空；失败时保留，直到下一次安装。
 ///
 /// 页面通过 `ref.watch(packageControllerProvider.select(...))` 局部监听列表、
 /// 安装状态或日志；命令方法返回 Future，供调用方显示 SnackBar。
@@ -53,6 +53,9 @@ class PackageController extends Notifier<PackageState> {
 
   /// 安装日志自动清空延迟，与迁移前 legacy ChangeNotifier 一致。
   static const installLogClearDelay = Duration(seconds: 5);
+
+  /// pip 的完整输出会进安装日志，只保留最后这么多行。
+  static const maxInstallLogLines = 3000;
 
   @override
   PackageState build() {
@@ -139,7 +142,11 @@ class PackageController extends Notifier<PackageState> {
     final status = data.status;
     final message = data.message;
     if (message.isNotEmpty) {
-      _setState(state.copyWith(installLog: [...state.installLog, message]));
+      final log = [...state.installLog, message];
+      if (log.length > maxInstallLogLines) {
+        log.removeRange(0, log.length - maxInstallLogLines);
+      }
+      _setState(state.copyWith(installLog: log));
     }
 
     if (status == 'success') {
@@ -147,8 +154,8 @@ class PackageController extends Notifier<PackageState> {
       unawaited(refresh());
       _scheduleInstallLogClear();
     } else if (status == 'error') {
+      _retention.installLogClearTimer?.cancel();
       _setState(state.copyWith(isInstalling: false));
-      _scheduleInstallLogClear();
     }
   }
 
@@ -235,7 +242,7 @@ class PackageController extends Notifier<PackageState> {
   ///
   /// 与 legacy ChangeNotifier 的差异：此处新增了入口并发守卫，拒绝在已有
   /// 安装进行中再次调用后端（legacy 仅在 repair/requirements 有此守卫，install
-  /// 没有）。这是有意的健壮性改进，[package_controller_test] 的"并发安装拒绝"
+  /// 没有）。这是有意的健壮性改进，[package_controller_test] 的\"并发安装拒绝\"
   /// 用例锁定此行为。
   Future<void> install(
     String name, {
@@ -397,18 +404,18 @@ class PackageController extends Notifier<PackageState> {
       // 与迁移前行为一致：直接安装/修复成功后等待列表刷新完成，
       // 保证调用方拿到最新包列表。流式成功事件走 [refresh] fire-and-forget。
       await _load(forceRefresh: forceRefresh);
+      _scheduleInstallLogClear();
     }
-    _scheduleInstallLogClear();
   }
 
   void _failInstall(String message) {
     // 异常路径：流不会发送 success/error，故 isInstalling 仍为 true。
     if (!state.isInstalling) return;
+    _retention.installLogClearTimer?.cancel();
     _setState(state.copyWith(
       isInstalling: false,
       installLog: [...state.installLog, message],
     ));
-    _scheduleInstallLogClear();
   }
 
   void _appendInstallLog(String message) {
@@ -444,6 +451,8 @@ class PackageController extends Notifier<PackageState> {
     _retention.installLogClearTimer?.cancel();
     _retention.installLogClearTimer = Timer(installLogClearDelay, () {
       _retention.installLogClearTimer = null;
+      // 上一次成功留下的定时器不能清掉正在进行或刚失败的下一次日志。
+      if (_retention.state?.isInstalling ?? false) return;
       _retention.clearInstallLog?.call();
     });
   }
