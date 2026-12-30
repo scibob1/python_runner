@@ -901,63 +901,30 @@ class LinuxLikePackageController(
             .mapNotNull { installed[it]?.name }
     }
 
-    private fun queryLinuxLikeTopLevelPackages(): MutableMap<String, String> {
-        return try {
-            val command = linuxLikeRuntimeManager.buildPythonModuleCommand(
-                "pip",
-                listOf(
-                    "--disable-pip-version-check",
-                    "list",
-                    "--not-required",
-                    "--format=json"
-                )
-            )
-            val commandResult = runLinuxLikeCommandBlocking(command, emitLogs = false)
-            if (commandResult.exitCode != 0) {
-                return mutableMapOf()
-            }
-            val json = JSONArray(commandResult.stdout)
-            val packages = linkedMapOf<String, String>()
-            for (i in 0 until json.length()) {
-                val item = json.getJSONObject(i)
-                val packageName = item.optString("name")
-                if (packageName.isBlank()) continue
-                val normalizedPackageName = normalizePythonPackageName(packageName)
-                if (linuxLikeBootstrapPackages.contains(normalizedPackageName)) continue
-                packages[normalizedPackageName] = item.optString("version")
-            }
-            packages.toMutableMap()
-        } catch (_: Exception) {
-            mutableMapOf()
-        }
-    }
+    private data class PipListedPackage(val name: String, val version: String, val location: String)
 
-    private fun queryLinuxLikeInstalledPackageVersions(): MutableMap<String, String> {
-        return try {
-            val command = linuxLikeRuntimeManager.buildPythonModuleCommand(
-                "pip",
-                listOf(
-                    "--disable-pip-version-check",
-                    "list",
-                    "--format=json"
-                )
+    /** Exactly what `pip list` in the Debian terminal reports, dependencies included. */
+    private fun queryLinuxLikePipList(): List<PipListedPackage> {
+        val command = linuxLikeRuntimeManager.buildPythonModuleCommand(
+            "pip",
+            listOf("--disable-pip-version-check", "list", "-v", "--format=json")
+        )
+        val commandResult = runLinuxLikeCommandBlocking(command, emitLogs = false)
+        val jsonLine = commandResult.stdout.lineSequence().firstOrNull { it.startsWith("[") }
+        if (commandResult.exitCode != 0 || jsonLine == null) {
+            throw IllegalStateException(
+                "pip list 退出码 ${commandResult.exitCode}: ${commandResult.stderr.trim().takeLast(500)}"
             )
-            val commandResult = runLinuxLikeCommandBlocking(command, emitLogs = false)
-            if (commandResult.exitCode != 0) {
-                return mutableMapOf()
-            }
-            val json = JSONArray(commandResult.stdout)
-            val packages = linkedMapOf<String, String>()
-            for (i in 0 until json.length()) {
-                val item = json.getJSONObject(i)
-                val packageName = item.optString("name")
-                if (packageName.isBlank()) continue
-                packages[normalizePythonPackageName(packageName)] = item.optString("version")
-            }
-            packages.toMutableMap()
-        } catch (_: Exception) {
-            mutableMapOf()
         }
+        val json = JSONArray(jsonLine)
+        return (0 until json.length()).map { index ->
+            val item = json.getJSONObject(index)
+            PipListedPackage(
+                name = item.optString("name"),
+                version = item.optString("version"),
+                location = item.optString("location")
+            )
+        }.filter { it.name.isNotBlank() }
     }
 
     private fun resolveLinuxLikeExplicitPackages(
@@ -1045,59 +1012,33 @@ class LinuxLikePackageController(
                     return@Thread
                 }
                 val hostDistributions = linuxLikeDistributions()
-                val installedPackageVersions = queryLinuxLikeInstalledPackageVersions()
+                val userDistributions = hostDistributions.associateBy { it.normalizedName }
                 val explicitPackages =
                     resolveLinuxLikeExplicitPackages(hostDistributions, emptyMap()).keys
-                val packages = mutableListOf<Map<String, Any>>()
-                val installedPackageNames =
-                    hostDistributions.mapTo(mutableSetOf()) { it.normalizedName }
-                val listedPackageNames = mutableSetOf<String>()
-
-                hostDistributions
-                    .sortedBy { it.name.lowercase(Locale.US) }
-                    .forEach { distribution ->
-                        val normalizedPackageName = distribution.normalizedName
-                        val isBootstrapPackage =
-                            linuxLikeBootstrapPackages.contains(normalizedPackageName)
-                        val isExplicitUserPackage =
-                            explicitPackages.contains(normalizedPackageName)
-                        if (!isBootstrapPackage && !isExplicitUserPackage) {
-                            return@forEach
-                        }
-                        if (listedPackageNames.contains(normalizedPackageName)) {
-                            return@forEach
-                        }
-                        listedPackageNames.add(normalizedPackageName)
-                        val packageMap = mutableMapOf<String, Any>(
-                            "name" to distribution.name,
-                            "version" to distribution.version
-                                .ifBlank { installedPackageVersions[normalizedPackageName].orEmpty() }
-                                .ifBlank { "unknown" },
-                            "source" to if (isExplicitUserPackage) "user" else "runtime",
-                            "integrityStatus" to distribution.integrity.status,
-                            "integrityMessage" to distribution.integrity.message,
-                            "missingImports" to distribution.integrity.missingImports
-                        )
-                        packages.add(packageMap)
-                    }
-                linuxLikeBootstrapPackages
-                    .filter { !listedPackageNames.contains(it) }
-                    .sorted()
-                    .forEach { name ->
-                        listedPackageNames.add(name)
-                        packages.add(
-                            mapOf<String, Any>(
-                                "name" to name,
-                                "version" to installedPackageVersions[name].orEmpty()
-                                    .ifBlank { "unknown" },
-                                "source" to "runtime",
-                                "integrityStatus" to "unknown",
-                                "integrityMessage" to "",
-                                "missingImports" to emptyList<String>()
-                            )
-                        )
-                    }
-                removeMissingLinuxLikeExplicitPackages(installedPackageNames)
+                val userSitePaths = listOf(
+                    linuxLikeRuntimeManager.userSitePackagesGuestPath,
+                    linuxLikeRuntimeManager.userSitePackagesDir.absolutePath
+                )
+                val packages = queryLinuxLikePipList().map { listed ->
+                    val normalizedName = normalizePythonPackageName(listed.name)
+                    val inUserSite = PackageLocations.isUserSite(listed.location, userSitePaths)
+                    val integrity =
+                        if (inUserSite) userDistributions[normalizedName]?.integrity else null
+                    mapOf<String, Any>(
+                        "name" to listed.name,
+                        "version" to listed.version.ifBlank { "unknown" },
+                        "source" to if (inUserSite) "user" else "runtime",
+                        "location" to PackageLocations.label(
+                            listed.location,
+                            inUserSite,
+                            isDependency = inUserSite && !explicitPackages.contains(normalizedName)
+                        ),
+                        "integrityStatus" to (integrity?.status ?: "unknown"),
+                        "integrityMessage" to (integrity?.message ?: ""),
+                        "missingImports" to (integrity?.missingImports ?: emptyList<String>())
+                    )
+                }
+                removeMissingLinuxLikeExplicitPackages(userDistributions.keys)
                 mainHandler.post {
                     result.success(
                         packages.sortedBy { it["name"]?.toString()?.lowercase(Locale.US) ?: "" }

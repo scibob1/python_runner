@@ -666,7 +666,10 @@ class _PackageManagerPageState extends ConsumerState<PackageManagerPage>
   }
 
   String _formatPackageSubtitle(PackageInfo pkg) {
-    final versionLabel = _formatVersionLabel(pkg.version);
+    final version = _formatVersionLabel(pkg.version);
+    final versionLabel = pkg.location.isEmpty
+        ? version
+        : '$version · ${pkg.location}';
     if (!pkg.hasBrokenIntegrity || pkg.integrityMessage.trim().isEmpty) {
       return versionLabel;
     }

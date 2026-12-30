@@ -465,6 +465,7 @@ class PackageController extends Notifier<PackageState> {
       integrityStatus: item.integrityStatus,
       integrityMessage: item.integrityMessage,
       missingImports: item.missingImports,
+      location: item.location,
     );
   }
 }

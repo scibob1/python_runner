@@ -95,6 +95,9 @@ class RuntimePackage {
   final String integrityMessage;
   final List<String> missingImports;
 
+  /// 安装位置的显示文字（仅 Debian 提供）。
+  final String location;
+
   const RuntimePackage({
     required this.name,
     required this.version,
@@ -102,6 +105,7 @@ class RuntimePackage {
     this.integrityStatus = 'unknown',
     this.integrityMessage = '',
     this.missingImports = const [],
+    this.location = '',
   });
 
   factory RuntimePackage.fromMap(Map<String, dynamic> map) {
@@ -112,6 +116,7 @@ class RuntimePackage {
       integrityStatus: map['integrityStatus']?.toString() ?? 'unknown',
       integrityMessage: map['integrityMessage']?.toString() ?? '',
       missingImports: _stringListFromDynamic(map['missingImports']),
+      location: map['location']?.toString() ?? '',
     );
   }
 
