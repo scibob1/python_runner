@@ -6,6 +6,7 @@ import '../../../ui/app_materials.dart';
 import '../application/package_controller.dart';
 import 'pip_install_tab.dart';
 import 'pip_library_tab.dart';
+import 'pip_search_tab.dart';
 
 /// Debian 引擎的包管理页：库 / 搜索 / 安装 / 组合。
 class DebianPipPage extends ConsumerStatefulWidget {
@@ -89,7 +90,7 @@ class _DebianPipPageState extends ConsumerState<DebianPipPage>
               controller: _tabs,
               children: [
                 const PipLibraryTab(),
-                const Center(child: Text('搜索：下一步实现')),
+                PipSearchTab(onInstalling: () => _tabs.animateTo(2)),
                 PipInstallTab(log: _log, onClearLog: _clearLog),
                 const Center(child: Text('组合：下一步实现')),
               ],
