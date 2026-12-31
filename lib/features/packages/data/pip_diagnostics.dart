@@ -36,6 +36,13 @@ PipFailure classifyPipFailure(List<String> log) {
   if (has(r'has inconsistent name')) {
     return const PipFailure('pip 版本过旧', '先在本页升级 pip 再装。');
   }
+  if (has(r'403 client error|http error 403|403 forbidden')) {
+    return const PipFailure(
+      '源拒绝访问',
+      '这个源可能屏蔽了你的网络，换一个源。',
+      tryOfficial: true,
+    );
+  }
   if (has(r'temporary failure in name resolution|connectionerror|'
       r'failed to establish a new connection|read timed out|'
       r'readtimeouterror|connection reset|sslerror|certificate_verify_failed|'

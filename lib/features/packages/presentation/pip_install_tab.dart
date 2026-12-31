@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -186,27 +188,46 @@ class _PipInstallTabState extends ConsumerState<PipInstallTab>
     final results = await Future.wait(
       pipSources.map((source) async {
         try {
-          return '${source.name}：${await probeSource(source.url)} ms';
+          return (source, await probeSource(source.url), '');
         } catch (e) {
-          return '${source.name}：失败（${e.runtimeType}）';
+          final reason = e is HttpException
+              ? e.message
+              : e is TimeoutException
+                  ? '超时'
+                  : '连接失败';
+          return (source, -1, reason);
         }
       }),
     );
     if (!mounted) return;
     setState(() => _testing = false);
-    await showDialog<void>(
+    results.sort((a, b) {
+      if ((a.$2 < 0) != (b.$2 < 0)) return a.$2 < 0 ? 1 : -1;
+      return a.$2.compareTo(b.$2);
+    });
+    final chosen = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('测速结果'),
-        content: SelectableText(results.join('\n')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('关闭'),
-          ),
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('下载测试（点可用的源切换）'),
+        children: [
+          for (final (source, ms, reason) in results)
+            SimpleDialogOption(
+              onPressed: ms < 0
+                  ? null
+                  : () => Navigator.pop(dialogContext, source.url),
+              child: Text(
+                ms < 0
+                    ? '${source.name}：不可用（$reason）'
+                    : '${source.name}：$ms ms',
+              ),
+            ),
         ],
       ),
     );
+    if (chosen == null || !mounted) return;
+    if (!ref.read(packageControllerProvider).isInstalling) {
+      await _saveSource(chosen);
+    }
   }
 
   @override

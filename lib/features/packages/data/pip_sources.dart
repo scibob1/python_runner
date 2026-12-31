@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 /// 装包源。写进的偏好键和设置页的“PyPI 源”相同。
@@ -66,18 +67,48 @@ String batchToRequirements(String text) {
   return lines.join('\n');
 }
 
-/// 请求一次源的索引页，返回耗时毫秒；失败抛出。
+/// 索引页里最后一个 wheel 的下载地址；屏蔽页之类没有链接时返回 null。
+Uri? lastWheelLink(String html, Uri page) {
+  final links = RegExp(r'href="([^"]+?\.whl)(?:#[^"]*)?"').allMatches(html);
+  if (links.isEmpty) return null;
+  return page.resolve(links.last.group(1)!.replaceAll('&amp;', '&'));
+}
+
+Future<(Uri, List<int>)> _get(HttpClient client, Uri url) async {
+  final request = await client.getUrl(url);
+  final response = await request.close().timeout(const Duration(seconds: 10));
+  if (response.statusCode != 200) {
+    throw HttpException('HTTP ${response.statusCode}');
+  }
+  final bytes = await response
+      .expand((chunk) => chunk)
+      .toList()
+      .timeout(const Duration(seconds: 20));
+  var last = url;
+  for (final redirect in response.redirects) {
+    last = last.resolveUri(redirect.location);
+  }
+  return (last, bytes);
+}
+
+/// 像 pip 一样走一遍：取 six 的索引页，再下载一个 wheel。只通索引不算可用。
+/// 返回总耗时毫秒；失败抛出，[HttpException.message] 说明原因。
 Future<int> probeSource(String indexUrl) async {
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+  final client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 8)
+    // 部分镜像按 User-Agent 拒绝非 pip 的请求。
+    ..userAgent = 'pip/25.0';
   final watch = Stopwatch()..start();
   try {
     final base = indexUrl.endsWith('/') ? indexUrl : '$indexUrl/';
-    final request = await client.getUrl(Uri.parse('${base}six/'));
-    final response = await request.close().timeout(const Duration(seconds: 10));
-    if (response.statusCode != 200) {
-      throw HttpException('HTTP ${response.statusCode}');
+    final (page, html) = await _get(client, Uri.parse('${base}six/'));
+    final wheel = lastWheelLink(utf8.decode(html, allowMalformed: true), page);
+    if (wheel == null) throw const HttpException('索引页没有下载链接');
+    final (_, file) = await _get(client, wheel);
+    // wheel 是 zip，开头两个字节是 PK。
+    if (file.length < 2 || file[0] != 0x50 || file[1] != 0x4b) {
+      throw const HttpException('下载到的不是安装包');
     }
-    await response.drain<void>().timeout(const Duration(seconds: 10));
     return watch.elapsedMilliseconds;
   } finally {
     client.close(force: true);

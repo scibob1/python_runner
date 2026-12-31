@@ -22,6 +22,25 @@ void main() {
     expect(classifyPipFailure(['boom']).title, '安装失败');
   });
 
+  test('a blocked source is reported as such', () {
+    expect(
+      classifyPipFailure(['ERROR: HTTP error 403 while getting x']).title,
+      '源拒绝访问',
+    );
+  });
+
+  test('finds the wheel link on an index page', () {
+    final page = Uri.parse('https://host/simple/six/');
+    expect(
+      lastWheelLink(
+        '<a href="../../p/six-1.0-py3-none-any.whl#sha256=ab">six</a>',
+        page,
+      ),
+      Uri.parse('https://host/p/six-1.0-py3-none-any.whl'),
+    );
+    expect(lastWheelLink('<html>blocked</html>', page), isNull);
+  });
+
   test('recognises the torch family only', () {
     expect(isTorchFamily('torch'), isTrue);
     expect(isTorchFamily('torchvision==0.21'), isTrue);
