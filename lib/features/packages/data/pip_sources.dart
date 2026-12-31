@@ -1,0 +1,85 @@
+import 'dart:io';
+
+/// 装包源。写进的偏好键和设置页的“PyPI 源”相同。
+class PipSource {
+  const PipSource(this.name, this.url);
+
+  final String name;
+  final String url;
+}
+
+const pipIndexPrefKey = 'pypi_index_url';
+const officialIndexUrl = 'https://pypi.org/simple';
+const torchCpuIndexUrl = 'https://download.pytorch.org/whl/cpu';
+
+const pipSources = [
+  PipSource('官方', officialIndexUrl),
+  PipSource('清华', 'https://pypi.tuna.tsinghua.edu.cn/simple'),
+  PipSource('阿里云', 'https://mirrors.aliyun.com/pypi/simple'),
+  PipSource('豆瓣', 'https://pypi.doubanio.com/simple'),
+  PipSource('中科大', 'https://pypi.mirrors.ustc.edu.cn/simple'),
+  PipSource('华为云', 'https://repo.huaweicloud.com/repository/pypi/simple'),
+  PipSource('腾讯云', 'https://mirrors.cloud.tencent.com/pypi/simple'),
+  PipSource('torch CPU（仅装 torch 用）', torchCpuIndexUrl),
+];
+
+const quickPackages = [
+  ('numpy', '数组计算'),
+  ('pandas', '数据表'),
+  ('matplotlib', '画图'),
+  ('scipy', '科学计算'),
+  ('scikit-learn', '机器学习'),
+  ('opencv-python-headless', '图像处理'),
+  ('requests', 'HTTP 请求'),
+  ('httpx', '现代 HTTP 客户端'),
+  ('beautifulsoup4', 'HTML 解析'),
+  ('django', 'Web 框架'),
+  ('sympy', '符号计算'),
+  ('openpyxl', '读写 Excel'),
+  ('rich', '终端美化'),
+  ('pytest', '单元测试'),
+  ('pygame', '游戏开发'),
+  ('torch', '深度学习（CPU 版）'),
+];
+
+/// 名称（可带版本号）是否是默认源只给 CUDA 版的 torch 系列。
+bool isTorchFamily(String spec) => RegExp(
+      r'^\s*(torch|torchvision|torchaudio)\s*($|[=<>!~\[;])',
+      caseSensitive: false,
+    ).hasMatch(spec);
+
+/// 批量安装的文本框内容整理成 requirements.txt。
+String batchToRequirements(String text) {
+  final plainNames = RegExp(r'^[A-Za-z0-9_.\-\[\]]+([\s,]+[A-Za-z0-9_.\-\[\]]+)+$');
+  final lines = <String>[];
+  for (final raw in text.split('\n')) {
+    var line = raw.trim();
+    if (line.startsWith('#')) continue;
+    line = line.split(' #').first.trim();
+    if (line.isEmpty) continue;
+    if (plainNames.hasMatch(line)) {
+      lines.addAll(line.split(RegExp(r'[\s,]+')));
+    } else {
+      lines.add(line);
+    }
+  }
+  return lines.join('\n');
+}
+
+/// 请求一次源的索引页，返回耗时毫秒；失败抛出。
+Future<int> probeSource(String indexUrl) async {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+  final watch = Stopwatch()..start();
+  try {
+    final base = indexUrl.endsWith('/') ? indexUrl : '$indexUrl/';
+    final request = await client.getUrl(Uri.parse('${base}six/'));
+    final response = await request.close().timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw HttpException('HTTP ${response.statusCode}');
+    }
+    await response.drain<void>().timeout(const Duration(seconds: 10));
+    return watch.elapsedMilliseconds;
+  } finally {
+    client.close(force: true);
+  }
+}
