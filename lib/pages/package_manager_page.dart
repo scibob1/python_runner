@@ -10,7 +10,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../features/packages/application/package_controller.dart';
 import '../features/packages/application/package_state.dart';
+import '../features/packages/presentation/debian_pip_page.dart';
 import '../models/package_info.dart';
+import '../runtime/runtime_manager.dart';
 import '../runtime/runtime_package.dart';
 import '../services/native_bridge.dart';
 import '../ui/app_badges.dart';
@@ -201,6 +203,13 @@ class _PackageManagerPageState extends ConsumerState<PackageManagerPage>
 
   @override
   Widget build(BuildContext context) {
+    final isDebian = ref.watch(
+      packageControllerProvider.select(
+        (s) => s.activeBackendId == RuntimeManager.linuxLikeBackendId,
+      ),
+    );
+    if (isDebian) return const DebianPipPage();
+
     // 选择性监听：列表/加载/安装/日志分别 select，避免单条日志变化重建整页。
     final packages = ref.watch(
       packageControllerProvider.select((s) => s.packages),
