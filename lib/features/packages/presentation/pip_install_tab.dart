@@ -386,15 +386,20 @@ class _PipInstallTabState extends ConsumerState<PipInstallTab>
             child: ListTile(
               title: Text(failure.title),
               subtitle: Text(failure.advice),
-              trailing: failure.tryOfficial &&
-                      retry != null &&
-                      _lastIndex != officialIndexUrl &&
-                      _lastIndex != torchCpuIndexUrl
-                  ? TextButton(
-                      onPressed: () => _run(officialIndexUrl, retry),
-                      child: const Text('用官方源重试'),
-                    )
-                  : null,
+              trailing: retry == null
+                  ? null
+                  : failure.tryOfficial &&
+                          _lastIndex != officialIndexUrl &&
+                          _lastIndex != torchCpuIndexUrl
+                      ? TextButton(
+                          onPressed: () => _run(officialIndexUrl, retry),
+                          child: const Text('用官方源重试'),
+                        )
+                      // 下载完的文件在 pip 缓存里，重试不用从头下。
+                      : TextButton(
+                          onPressed: () => _run(_lastIndex, retry),
+                          child: const Text('重试'),
+                        ),
             ),
           ),
         Row(

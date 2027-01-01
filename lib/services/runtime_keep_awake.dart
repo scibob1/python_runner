@@ -67,6 +67,9 @@ class RuntimeKeepAwake {
   static const String screenOnKey = 'keep_screen_on';
   static const String terminalKeepAliveKey = 'terminal_keep_alive';
 
+  /// True while the package page installs; kept awake like a script and a terminal.
+  static final ValueNotifier<bool> installing = ValueNotifier<bool>(false);
+
   /// The running instance, so the settings page can tell it that a switch changed.
   static RuntimeKeepAwake? current;
 
@@ -91,10 +94,12 @@ class RuntimeKeepAwake {
     current = this;
     await reload();
     _sources.addListener(apply);
+    installing.addListener(apply);
   }
 
   void dispose() {
     _sources.removeListener(apply);
+    installing.removeListener(apply);
     if (identical(current, this)) current = null;
   }
 
@@ -111,7 +116,8 @@ class RuntimeKeepAwake {
   }
 
   void apply() {
-    final terminalOpen = _terminalOpen();
+    // An install also needs the foreground service, or the system may freeze pip.
+    final terminalOpen = _terminalOpen() || installing.value;
     final screen = screenShouldStayOn(
       enabled: _screenEnabled,
       scriptRunning: _scriptRunning(),

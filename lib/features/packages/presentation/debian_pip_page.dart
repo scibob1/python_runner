@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/app_localizations.dart';
+import '../../../services/runtime_keep_awake.dart';
 import '../../../ui/app_materials.dart';
 import '../application/package_controller.dart';
+import '../data/free_space.dart';
 import 'pip_install_tab.dart';
 import 'pip_library_tab.dart';
 import 'pip_schemes_tab.dart';
@@ -24,10 +26,17 @@ class _DebianPipPageState extends ConsumerState<DebianPipPage>
   /// 控制器会在成功后清空日志，这里留一份给“安装”页继续显示。
   List<String> _log = const [];
 
+  /// 应用目录所在分区的可用字节数；读不到时为 null。
+  int? _free;
+
+  /// torch、tensorflow 这类包解压后很大，低于这个值先提醒。
+  static const _lowSpace = 3 * 1024 * 1024 * 1024;
+
   @override
   void initState() {
     super.initState();
     _log = ref.read(packageControllerProvider).installLog;
+    _readSpace();
     Future.microtask(() {
       ref.read(packageControllerProvider.notifier).ensureLoaded();
     });
@@ -37,6 +46,11 @@ class _DebianPipPageState extends ConsumerState<DebianPipPage>
   void dispose() {
     _tabs.dispose();
     super.dispose();
+  }
+
+  Future<void> _readSpace() async {
+    final free = await readFreeSpace();
+    if (mounted) setState(() => _free = free);
   }
 
   void _clearLog() {
@@ -49,9 +63,18 @@ class _DebianPipPageState extends ConsumerState<DebianPipPage>
     ref.listen(packageControllerProvider.select((s) => s.installLog), (_, next) {
       if (next.isNotEmpty) setState(() => _log = next);
     });
+    ref.listen(packageControllerProvider.select((s) => s.isInstalling), (
+      _,
+      next,
+    ) {
+      RuntimeKeepAwake.installing.value = next;
+      if (!next) _readSpace();
+    });
     final busy = ref.watch(
       packageControllerProvider.select((s) => s.isInstalling),
     );
+
+    final free = _free;
 
     return Scaffold(
       appBar: AppBar(
@@ -72,6 +95,14 @@ class _DebianPipPageState extends ConsumerState<DebianPipPage>
       ),
       body: Column(
         children: [
+          if (free != null && free < _lowSpace)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+              child: Text(
+                '可用空间只剩 ${formatBytes(free)}，装大包可能失败。',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
           if (busy) const LinearProgressIndicator(minHeight: 2),
           if (busy && _log.isNotEmpty)
             InkWell(
