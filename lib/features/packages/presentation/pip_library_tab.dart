@@ -3,14 +3,17 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../models/package_info.dart';
 import '../../../services/native_bridge.dart';
 import '../../../ui/app_toolbars.dart';
 import '../../../widgets/confirm_dialog.dart';
+import '../../ssh/application/warm_prefs.dart';
 import '../application/package_controller.dart';
 import '../data/pip_versions.dart';
+import '../data/warm_modules.dart';
 
 /// “库”页：应用目录里的包可更新、卸载；系统和终端装的包只读。
 class PipLibraryTab extends ConsumerStatefulWidget {
@@ -156,6 +159,64 @@ class _PipLibraryTabState extends ConsumerState<PipLibraryTab>
       _snack('已卸载 ${pkg.name}');
     } else {
       _snack('已卸载 ${pkg.name}，并清理 ${result.removedDependencies.join('、')}');
+    }
+  }
+
+  /// 点一个包：复制名称，或加入、移出预热。
+  Future<void> _actions(PackageInfo pkg) async {
+    var supportDir = '';
+    var modules = const <String>[];
+    WarmSettings? warm;
+    try {
+      supportDir = (await getApplicationSupportDirectory()).path;
+      modules = await installedModules(pkg.name, debianPackageDirs(supportDir));
+      warm = await loadWarmSettings(supportDir);
+    } catch (_) {
+      // 读不到时只提供复制。
+    }
+    if (!mounted) return;
+    final settings = warm;
+    final preload =
+        settings == null ? const <String>[] : parsePreload(settings.preload);
+    final included = preloadContains(preload, modules);
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(pkg.name),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext, 'copy'),
+            child: const Text('复制包名'),
+          ),
+          if (settings != null && modules.isNotEmpty)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialogContext, 'warm'),
+              child: Text(
+                included
+                    ? '移出预热'
+                    : '加入预热（导入 ${modules.join('、')}）'
+                        '${settings.enabled ? '' : '，并开启预热'}',
+              ),
+            ),
+        ],
+      ),
+    );
+    if (choice == 'copy') {
+      _copy(pkg.name, '已复制 ${pkg.name}');
+    } else if (choice == 'warm' && settings != null) {
+      await saveWarmSettings(
+        supportDir,
+        WarmSettings(
+          enabled: settings.enabled || !included,
+          preload: (included
+                  ? removeFromPreload(preload, modules)
+                  : addToPreload(preload, modules))
+              .join(','),
+        ),
+      );
+      _snack(
+        included ? '已移出预热' : '已加入预热，下次开 Debian 终端或运行脚本时生效',
+      );
     }
   }
 
@@ -314,6 +375,7 @@ class _PipLibraryTabState extends ConsumerState<PipLibraryTab>
             ? TextStyle(color: Theme.of(context).colorScheme.error)
             : null,
       ),
+      onTap: () => _actions(pkg),
       onLongPress: () => _copy(pkg.name, '已复制 ${pkg.name}'),
       trailing: !pkg.isUserPackage
           ? null
