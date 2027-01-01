@@ -63,6 +63,11 @@ internal class LinuxLikeShellLauncher(private val runtime: LinuxLikeRuntimeManag
         } catch (_: Exception) {
             // The shell still starts; only apt needs the directory.
         }
+        // Start the warm server now so `pyrun` finds it. Building a script command does that
+        // as a side effect (the command itself is not run); nothing happens when it is off.
+        if (runtime.warmEnabled) {
+            runCatching { runtime.buildPythonCommand("/dev/null") }
+        }
         val command = runtime.buildGuestExecCommand(
             LinuxLikeShellSpec.shellArguments(shell),
             workingDir = LinuxLikeShellSpec.resolveWorkingDir(workingDir),
