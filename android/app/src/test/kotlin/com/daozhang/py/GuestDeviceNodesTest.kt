@@ -9,7 +9,7 @@ class GuestDeviceNodesTest {
         assertEquals(
             listOf(
                 "/dev/null", "/dev/zero", "/dev/urandom", "/dev/random",
-                "/sys/devices/system/cpu", "/dev/ptmx", "/dev/pts"
+                "/sys/devices/system/cpu"
             ),
             GuestDeviceNodes.present { true }
         )
