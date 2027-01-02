@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../models/package_info.dart';
+import '../../../runtime/runtime_manager.dart';
 import '../../../runtime/runtime_package.dart';
 import '../../../services/app_logger.dart';
 import 'package_repository.dart';
@@ -15,7 +16,7 @@ import 'package_state.dart';
 /// - `ensureLoaded` 在同一后端下只触发一次真实加载。
 /// - 加载/安装使用 generation 防止旧请求覆盖新状态。
 /// - 安装进度流订阅由本 Controller 持有，`ref.onDispose` 释放。
-/// - 安装日志在成功/失败 5 秒后自动清空。
+/// - 安装日志在成功 5 秒后自动清空；失败时保留，直到下一次安装。
 ///
 /// 页面通过 `ref.watch(packageControllerProvider.select(...))` 局部监听列表、
 /// 安装状态或日志；命令方法返回 Future，供调用方显示 SnackBar。
@@ -51,8 +52,14 @@ class PackageController extends Notifier<PackageState> {
   StreamSubscription<PackageInstallProgress>? _installProgressSub;
   Future<void>? _inFlightLoad;
 
+  /// 当前这次重装是换版本：原生侧仍按“修复”上报，日志里改叫“更新”。
+  bool _updating = false;
+
   /// 安装日志自动清空延迟，与迁移前 legacy ChangeNotifier 一致。
   static const installLogClearDelay = Duration(seconds: 5);
+
+  /// pip 的完整输出会进安装日志，只保留最后这么多行。
+  static const maxInstallLogLines = 3000;
 
   @override
   PackageState build() {
@@ -137,9 +144,14 @@ class PackageController extends Notifier<PackageState> {
 
   void _onInstallProgress(PackageInstallProgress data) {
     final status = data.status;
-    final message = data.message;
+    final message =
+        _updating ? data.message.replaceAll('修复', '更新') : data.message;
     if (message.isNotEmpty) {
-      _setState(state.copyWith(installLog: [...state.installLog, message]));
+      final log = [...state.installLog, message];
+      if (log.length > maxInstallLogLines) {
+        log.removeRange(0, log.length - maxInstallLogLines);
+      }
+      _setState(state.copyWith(installLog: log));
     }
 
     if (status == 'success') {
@@ -147,8 +159,8 @@ class PackageController extends Notifier<PackageState> {
       unawaited(refresh());
       _scheduleInstallLogClear();
     } else if (status == 'error') {
+      _retention.installLogClearTimer?.cancel();
       _setState(state.copyWith(isInstalling: false));
-      _scheduleInstallLogClear();
     }
   }
 
@@ -282,10 +294,23 @@ class PackageController extends Notifier<PackageState> {
       return;
     }
     final fixedVersion = version?.trim();
+    String? installed;
+    for (final package in state.packages) {
+      if (package.name == name) installed = package.version;
+    }
+    // 指定了另一个版本才算换版本；升级 pip 时不带版本号。
+    final wanted = fixedVersion?.toLowerCase() ?? '';
+    _updating = wanted.isEmpty
+        ? name == 'pip'
+        : wanted != 'unknown' &&
+            installed != null &&
+            installed != 'unknown' &&
+            installed != fixedVersion;
+    final action = _updating ? '更新' : '修复';
     _setState(state.copyWith(
       isInstalling: true,
       installLog: [
-        'Repairing $name'
+        '${_updating ? "Updating" : "Repairing"} $name'
             '${fixedVersion == null || fixedVersion.isEmpty ? "" : "==$fixedVersion"}...',
       ],
     ));
@@ -304,12 +329,14 @@ class PackageController extends Notifier<PackageState> {
       );
       await _handleInstallResult(
         result,
-        successMessage: '修复成功: $name',
-        failureMessage: '修复失败: $name',
+        successMessage: '$action成功: $name',
+        failureMessage: '$action失败: $name',
         forceRefresh: true,
       );
     } catch (e) {
       _failInstall('Error: $e');
+    } finally {
+      _updating = false;
     }
   }
 
@@ -346,6 +373,11 @@ class PackageController extends Notifier<PackageState> {
 
   Future<void> _installRequirements(RequirementsInstallRequest request) async {
     if (!state.supportsRequirementsInstall) {
+      final content = request.content;
+      if (state.activeBackendId == RuntimeManager.chaquopyBackendId &&
+          content != null) {
+        return _installOneByOne(content, request.indexUrl);
+      }
       _appendInstallLog('requirements.txt 仅支持 Debian');
       return;
     }
@@ -373,6 +405,25 @@ class PackageController extends Notifier<PackageState> {
     }
   }
 
+  /// 内置引擎没有整份 requirements 安装，逐个装；只认“名称”和“名称==版本”。
+  Future<void> _installOneByOne(String content, String? indexUrl) async {
+    for (final raw in content.split('\n')) {
+      final line = raw.split('#').first.trim();
+      if (line.isEmpty || line.startsWith('-')) continue;
+      final parts = line.split('==');
+      await install(
+        parts.first.trim(),
+        version: parts.length == 2 ? parts[1].trim() : null,
+        indexUrl: indexUrl,
+      );
+      final log = state.installLog;
+      if (log.isNotEmpty &&
+          (log.last.contains('失败') || log.last.startsWith('Error:'))) {
+        return;
+      }
+    }
+  }
+
   Future<void> _handleInstallResult(
     PackageInstallResult result, {
     required String successMessage,
@@ -397,18 +448,18 @@ class PackageController extends Notifier<PackageState> {
       // 与迁移前行为一致：直接安装/修复成功后等待列表刷新完成，
       // 保证调用方拿到最新包列表。流式成功事件走 [refresh] fire-and-forget。
       await _load(forceRefresh: forceRefresh);
+      _scheduleInstallLogClear();
     }
-    _scheduleInstallLogClear();
   }
 
   void _failInstall(String message) {
     // 异常路径：流不会发送 success/error，故 isInstalling 仍为 true。
     if (!state.isInstalling) return;
+    _retention.installLogClearTimer?.cancel();
     _setState(state.copyWith(
       isInstalling: false,
       installLog: [...state.installLog, message],
     ));
-    _scheduleInstallLogClear();
   }
 
   void _appendInstallLog(String message) {
@@ -444,6 +495,8 @@ class PackageController extends Notifier<PackageState> {
     _retention.installLogClearTimer?.cancel();
     _retention.installLogClearTimer = Timer(installLogClearDelay, () {
       _retention.installLogClearTimer = null;
+      // 上一次成功留下的定时器不能清掉正在进行或刚失败的下一次日志。
+      if (_retention.state?.isInstalling ?? false) return;
       _retention.clearInstallLog?.call();
     });
   }
@@ -456,6 +509,7 @@ class PackageController extends Notifier<PackageState> {
       integrityStatus: item.integrityStatus,
       integrityMessage: item.integrityMessage,
       missingImports: item.missingImports,
+      location: item.location,
     );
   }
 }

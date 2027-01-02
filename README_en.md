@@ -28,13 +28,13 @@
 | 📝 | **Script management** | Create / edit / group / pin / batch actions, list & grid views |
 | 📁 | **File manager** | Browse app and project directories, view, edit and save code with highlighting |
 | 🖥️ | **Run console** | Live stdout / stderr, `input()` interaction, log search and error filtering |
-| 💻 | **Terminals & SSH** | Local shell and SSH terminals, multiple session tabs, touch selection / copy / paste |
-| 📚 | **Package manager** | pip install / uninstall, pinned versions, custom PyPI mirrors, orphan cleanup |
+| 💻 | **Terminals & SSH** | Local shell, Debian and SSH terminals, multiple session tabs, touch selection / copy / paste, file upload and download over SSH |
+| 📚 | **Package manager** | pip install / uninstall / update, search, batch and preset installs, mirror testing, orphan cleanup |
 | ⚙️ | **Dual runtime** | Chaquopy for lightweight speed; Linux-like (Debian + proot) for compatibility |
 | 🌐 | **Network inspector** | Automatically records Python HTTP requests with global request overrides |
 | 🤖 | **MCP server** | External AI clients operate your scripts and terminals through MCP, with permission switches, a pause button and complete logs |
 | 🩺 | **Logs & diagnostics** | App logs persist across restarts, crash and script error reports, one-tap export |
-| 📜 | **Terminal / AI logs** | Terminal, AI chat and AI operations logs, compressed segments, Summary / Standard / Detailed, export and delete |
+| 📜 | **Terminal / AI logs** | Terminal, AI chat and AI operations logs, compressed segments, Summary / Standard / Detailed, replay of terminal output, export and delete |
 
 ## 🤖 MCP Setup
 
@@ -89,6 +89,43 @@ In-app updates only offer the APK of the Python version you have installed, so a
 | Startup speed | ⚡ Fast | Slower, first-time environment install required |
 | pip packages | Best for common pure-Python packages | Stronger compatibility, more system dependencies |
 | Project script groups | — | ✅ In-project file browsing and module imports |
+
+## 📚 Package Manager
+
+The page has four tabs, shared by both runtimes. Its text is currently in Chinese only.
+
+- **Library**: installed packages and where they are (matching `pip list` on Debian); check for updates, update, repair, uninstall, copy the list; tap a package to add it to the warm preload.
+- **Search**: look up versions and the summary by exact name, then install; after downloading the name index (about 8 MB), partial names work too.
+- **Install**: switch the package index and test downloads from each, add a custom `https` index, batch install, common libraries, failure hints, log copying with credentials removed. For `torch` and friends the CPU index is suggested.
+- **Sets**: install and uninstall preset or custom sets in one tap, and browse a library catalog by category.
+
+The built-in Chaquopy engine installs only pure-Python packages and the native ones Chaquopy provides; it has no update check, update or repair, and batch installs run one package at a time.
+
+Run `scripts/debian_libcheck.py` in the terminal to check that common scientific libraries import, with timings.
+
+## 💻 Terminals
+
+Open them under **Settings → Terminal & SSH**. The mode (classic / PTY), start directories, compatibility mode, warm runtime, experimental features and diagnostics are all under "Terminal settings".
+
+- **Local shell**: Android's own sh; `python` / `run` are built-in commands.
+- **Debian terminal**: Debian inside proot, with `python3` and `pip`.
+- **SSH**: a plain connection by default. To keep programs on the server running after a dropped connection, pick "Open terminal with tmux" in the host menu.
+
+### Warm runtime and pyrun
+
+Turn it on under "Terminal settings → Warm runtime" (off by default) and pick the modules to preload; importing packages such as `numpy` or `scipy` then takes almost no time.
+
+- Scripts run from the script page with the Debian runtime use it automatically. The warm server is started by a script-page run or by opening a Debian terminal, and exits after about 10 idle minutes.
+- While the server is up, `pyrun script.py args` in the Debian terminal uses it too; otherwise it behaves like `python3`.
+- A warm run is not a real terminal, so colours and progress bars may look different.
+
+### Multiprocessing
+
+`multiprocessing` and `ProcessPoolExecutor` work with the Debian runtime (script page and terminal). The built-in Chaquopy engine does not support them.
+
+### Logs and replay
+
+The logs button is at the top right of the terminal pages. Output of local and Debian terminals can be replayed (up to 2 MB per session, 20 MB in total); SSH sessions are not recorded. "Delete everything" and "Delete records older than 7 days" on the terminal log delete the recordings as well.
 
 ## 🌐 Network Inspector
 

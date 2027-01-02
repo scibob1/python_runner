@@ -143,6 +143,7 @@ class RuntimePackageRepository implements PackageRepository {
                 'integrityStatus': item.integrityStatus,
                 'integrityMessage': item.integrityMessage,
                 'missingImports': item.missingImports,
+                'location': item.location,
               })
           .toList());
       await _preferences.setString(_cacheKey, encoded);
@@ -165,6 +166,7 @@ class RuntimePackageRepository implements PackageRepository {
       integrityStatus: item['integrityStatus']?.toString() ?? 'unknown',
       integrityMessage: item['integrityMessage']?.toString() ?? '',
       missingImports: _stringListFromCache(item['missingImports']),
+      location: item['location']?.toString() ?? '',
     );
   }
 

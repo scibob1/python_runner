@@ -45,6 +45,13 @@ class HostKeyPrompt {
 typedef HostKeyConfirm = Future<bool> Function(HostKeyPrompt prompt);
 typedef SecretPrompt = Future<String?> Function();
 
+/// Asked of the server for terminals. In the C locale bash counts each byte of
+/// a prompt such as `└─#` as a column, wraps too early and overwrites the line.
+/// A server that does not accept the variable ignores the request.
+const Map<String, String> kSshTerminalEnvironment = <String, String>{
+  'LC_CTYPE': 'C.UTF-8',
+};
+
 /// One SSH connection to a [SshProfile].
 class SshConnection {
   SshConnection(this.profile);
@@ -132,9 +139,25 @@ class SshConnection {
     return client;
   }
 
+  /// Asks the server for an answer to a keep-alive request. False when the
+  /// connection is closed or the server does not answer within [timeout]: a
+  /// connection that went silent while the app was frozen looks open but
+  /// never answers, and the library's own keep-alive does not notice it.
+  Future<bool> isAlive({Duration timeout = const Duration(seconds: 6)}) async {
+    final client = _client;
+    if (client == null) return false;
+    try {
+      await client.ping().timeout(timeout);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<SSHSession> openShell(int cols, int rows) {
     return _ready.shell(
       pty: SSHPtyConfig(type: 'xterm-256color', width: cols, height: rows),
+      environment: kSshTerminalEnvironment,
     );
   }
 
@@ -143,8 +166,12 @@ class SshConnection {
     return _ready.execute(
       command,
       pty: SSHPtyConfig(type: 'xterm-256color', width: cols, height: rows),
+      environment: kSshTerminalEnvironment,
     );
   }
+
+  /// The file transfer channel of this connection; closed with it.
+  Future<SftpClient> openSftp() => _ready.sftp();
 
   /// Runs [command] and feeds [content] to its stdin (used to upload a file).
   Future<void> uploadText(String command, String content) async {

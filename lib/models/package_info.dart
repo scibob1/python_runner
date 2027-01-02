@@ -8,6 +8,7 @@ class PackageInfo {
   final String integrityStatus;
   final String integrityMessage;
   final List<String> missingImports;
+  final String location;
 
   PackageInfo({
     required this.name,
@@ -17,6 +18,7 @@ class PackageInfo {
     this.integrityStatus = 'unknown',
     this.integrityMessage = '',
     this.missingImports = const [],
+    this.location = '',
   });
 
   bool get hasBrokenIntegrity => integrityStatus == 'broken';
@@ -28,7 +30,8 @@ class PackageInfo {
       bool? isUserPackage,
       String? integrityStatus,
       String? integrityMessage,
-      List<String>? missingImports}) {
+      List<String>? missingImports,
+      String? location}) {
     return PackageInfo(
       name: name ?? this.name,
       version: version ?? this.version,
@@ -37,6 +40,7 @@ class PackageInfo {
       integrityStatus: integrityStatus ?? this.integrityStatus,
       integrityMessage: integrityMessage ?? this.integrityMessage,
       missingImports: missingImports ?? this.missingImports,
+      location: location ?? this.location,
     );
   }
 }

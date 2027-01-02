@@ -27,6 +27,19 @@ extension _SettingsSshSection on _SettingsPageState {
                 ),
               ),
             ),
+            ListTile(
+              leading: const Icon(Icons.tune),
+              title: Text(t('终端设置', 'Terminal settings')),
+              subtitle: Text(
+                t(
+                  '终端模式、启动目录、预热、实验功能和诊断',
+                  'Mode, start directory, warm runtime, experimental and diagnostics',
+                ),
+                style: const TextStyle(fontSize: 12),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => openTerminalOptions(context),
+            ),
           ],
         ),
       ],

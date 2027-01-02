@@ -1,16 +1,25 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:python_runner/features/scripts/application/script_workspace_controller.dart';
+import 'package:python_runner/services/native_bridge.dart';
 
+import '../../application/local_shell_prefs.dart';
 import '../../application/python_launch.dart';
 import '../../application/ssh_connection.dart' show HostKeyPrompt;
 import '../../application/ssh_profile_store.dart';
+import '../../application/terminal_mode_prefs.dart';
+import '../../application/terminal/debian_shell_session.dart';
+import '../../application/terminal/local_shell_session.dart';
+import '../../application/terminal/pty_shell_session.dart';
 import '../../application/terminal/session_manager.dart';
+import '../../application/terminal/terminal_copy_support.dart';
 import '../../application/terminal/terminal_session.dart';
 import '../../domain/ssh_profile.dart';
 import '../python_launcher.dart' as launcher;
+import '../experimental_page.dart';
 import '../ssh_text.dart';
 import '../widgets/terminal_pane.dart';
 import 'ssh_profiles_page.dart';
@@ -101,9 +110,8 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
       .toList();
 
   @override
-  Future<String> readScript(String name) => ref
-      .read(scriptWorkspaceControllerProvider.notifier)
-      .readScript(name);
+  Future<String> readScript(String name) =>
+      ref.read(scriptWorkspaceControllerProvider.notifier).readScript(name);
 
   @override
   Future<String?> askSecret(String title) async {
@@ -198,12 +206,31 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
   // ── actions ──
 
   void _toast(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _newLocal() {
+  Future<void> _newLocal() async {
+    final mode = await TerminalModePrefs.load();
+    final display = await TerminalModePrefs.loadLineDisplay();
+    if (!mounted) return;
     try {
-      final session = _manager.createLocal();
+      final session = localUsesPty(mode, display)
+          ? _manager.createPtyLocal()
+          : _manager.createLocal();
+      setState(() => _activeId = session.id);
+    } on StateError catch (e) {
+      _toast(e.message);
+    }
+  }
+
+  Future<void> _newDebian() async {
+    final mode = await TerminalModePrefs.load();
+    if (!mounted) return;
+    try {
+      final session = mode == TerminalMode.pty
+          ? _manager.createPtyDebian()
+          : _manager.createDebian();
       setState(() => _activeId = session.id);
     } on StateError catch (e) {
       _toast(e.message);
@@ -222,7 +249,15 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
   Future<void> _showNewSessionSheet() async {
     final t = SshText.of(context);
     final profiles = await SshProfileStore.instance.loadProfiles();
+    final mode = await TerminalModePrefs.load();
+    final display = await TerminalModePrefs.loadLineDisplay();
     if (!mounted) return;
+    final modeName = mode == TerminalMode.pty
+        ? t('PTY 模式', 'PTY mode')
+        : t('传统模式', 'Classic mode');
+    final localName = localUsesPty(mode, display)
+        ? t('PTY 模式', 'PTY mode')
+        : t('传统模式', 'Classic mode');
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -233,9 +268,29 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
             ListTile(
               leading: const Icon(Icons.terminal),
               title: Text(t('本机 Shell', 'Local shell')),
+              subtitle: Text(
+                t(
+                  'Android 自带 sh，看不到 Debian 里的文件 · $localName',
+                  "Android's own sh, cannot see Debian files · $localName",
+                ),
+              ),
               onTap: () {
                 Navigator.pop(ctx);
-                _newLocal();
+                unawaited(_newLocal());
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.developer_board),
+              title: Text(t('Debian 终端', 'Debian terminal')),
+              subtitle: Text(
+                t(
+                  'proot 里的 Debian：python3、pip、/python-runner · $modeName',
+                  'Debian in proot: python3, pip, /python-runner · $modeName',
+                ),
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                unawaited(_newDebian());
               },
             ),
             for (final profile in profiles)
@@ -274,12 +329,162 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
     }
   }
 
+  String _shellQuote(String value) {
+    final escaped = value.replaceAll("'", r"'\''");
+    return "'$escaped'";
+  }
+
+  /// "Script working directory": `cd` into the directory scripts run in.
+  Future<void> _enterScriptDir(TerminalSession? session) async {
+    final t = SshText.of(context);
+    final dir = await LocalShellPrefs.loadScriptWorkingDir();
+    if (!mounted) return;
+    if (dir == null) {
+      _toast(
+        t(
+          '还没有设置脚本工作目录（在设置里可以设置）',
+          'No script working directory is set (see Settings)',
+        ),
+      );
+      return;
+    }
+    session?.sendText('cd ${_shellQuote(dir)}\n');
+  }
+
+  Future<void> _exportSessionLog(TerminalSession session) async {
+    final t = SshText.of(context);
+    final text = session.ring.read(0, maxChars: 1000000).text;
+    if (text.trim().isEmpty) {
+      _toast(t('没有可导出的内容', 'Nothing to export'));
+      return;
+    }
+    final name = session.title.replaceAll(RegExp(r'[^A-Za-z0-9_.-]+'), '_');
+    final stamp = DateTime.now()
+        .toIso8601String()
+        .replaceAll(RegExp(r'[^0-9]'), '')
+        .substring(0, 14);
+    try {
+      final path = await NativeBridge().exportLog(
+        text,
+        fileName: 'terminal-$name-$stamp.txt',
+      );
+      if (!mounted) return;
+      _toast(
+        path.isEmpty
+            ? t('已导出', 'Exported')
+            : t('已导出到 $path', 'Exported to $path'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _toast(t('导出失败：$e', 'Export failed: $e'));
+    }
+  }
+
+  Future<void> _copyAllText(TerminalSession session) async {
+    final t = SshText.of(context);
+    final text = fullBufferText(session.terminal.buffer);
+    if (text.isEmpty) {
+      _toast(t('没有可复制的内容', 'Nothing to copy'));
+      return;
+    }
+    final clip = tailClip(text, maxChars: kClipboardMaxChars);
+    await Clipboard.setData(ClipboardData(text: clip.text));
+    if (!mounted) return;
+    _toast(
+      clip.truncated
+          ? t(
+              '已复制最后部分（太长，省略前 ${clip.omittedLines} 行）',
+              'Copied the end (too long, first ${clip.omittedLines} lines left out)',
+            )
+          : t(
+              '已复制全部（${clip.totalLines} 行）',
+              'Copied all (${clip.totalLines} lines)',
+            ),
+    );
+  }
+
+  /// A shell in the Debian guest, whether it runs over pipes or on a PTY.
+  bool _isDebian(TerminalSession? session) =>
+      session is DebianShellSession ||
+      (session is PtyShellSession && session.kind == 'debian-pty');
+
+  PopupMenuItem<String> _item(SshText t, String value, String zh, String en) {
+    return PopupMenuItem<String>(value: value, child: Text(t(zh, en)));
+  }
+
+  /// The ⋮ menu: the session itself, its text, then the pages behind it.
+  /// Restart / reconnect has its own button next to it.
+  List<PopupMenuEntry<String>> _menuEntries(
+    SshText t,
+    TerminalSession? session,
+  ) {
+    final entries = <PopupMenuEntry<String>>[];
+    final shell =
+        session is LocalShellSession ||
+        session is DebianShellSession ||
+        session is PtyShellSession;
+    if (session != null) {
+      entries.add(_item(t, 'interrupt', '中断 (SIGINT)', 'Interrupt (SIGINT)'));
+      entries.add(
+        shell
+            ? _item(t, 'forceStop', '强制结束', 'Force stop')
+            : _item(t, 'disconnect', '断开连接', 'Disconnect'),
+      );
+      entries
+        ..add(_item(t, 'closeTab', '关闭此终端', 'Close this terminal'))
+        ..add(const PopupMenuDivider())
+        ..add(_item(t, 'copyAll', '复制全部', 'Copy all'))
+        ..add(_item(t, 'clear', '清屏', 'Clear screen'))
+        ..add(_item(t, 'export', '导出本会话日志', 'Export this session log'))
+        ..add(const PopupMenuDivider());
+    }
+    if (session is LocalShellSession) {
+      entries
+        ..add(_item(t, 'scriptDir', '脚本工作目录', 'Script working directory'))
+        ..add(_item(t, 'help', '内置命令说明', 'Built-in commands'));
+    }
+    if (_isDebian(session)) {
+      entries.add(_item(t, 'experimental', '实验功能…', 'Experimental…'));
+    }
+    entries.add(_item(t, 'settings', '终端设置…', 'Terminal settings…'));
+    return entries;
+  }
+
+  Future<void> _onMenu(String value, TerminalSession? session) async {
+    switch (value) {
+      case 'scriptDir':
+        await _enterScriptDir(session);
+      case 'help':
+        if (session is LocalShellSession) session.printHelp();
+      case 'interrupt':
+        session?.interrupt();
+      case 'forceStop':
+      case 'disconnect':
+        await session?.close();
+      case 'closeTab':
+        if (session != null) await _closeSession(session);
+      case 'copyAll':
+        if (session != null) await _copyAllText(session);
+      case 'clear':
+        session?.terminal.write('\x1b[3J\x1b[2J\x1b[H');
+      case 'export':
+        if (session != null) await _exportSessionLog(session);
+      case 'experimental':
+        await Navigator.push<void>(
+          context,
+          MaterialPageRoute<void>(builder: (_) => const ExperimentalPage()),
+        );
+      case 'settings':
+        await openTerminalOptions(context);
+    }
+  }
+
   Color _statusColor(TerminalSessionStatus status) => switch (status) {
-        TerminalSessionStatus.running => Colors.greenAccent,
-        TerminalSessionStatus.connecting => Colors.amber,
-        TerminalSessionStatus.failed => Colors.redAccent,
-        _ => Colors.grey,
-      };
+    TerminalSessionStatus.running => Colors.greenAccent,
+    TerminalSessionStatus.connecting => Colors.amber,
+    TerminalSessionStatus.failed => Colors.redAccent,
+    _ => Colors.grey,
+  };
 
   PreferredSizeWidget _buildTabs(
     List<TerminalSession> sessions,
@@ -361,9 +566,7 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
             tooltip: t('日志', 'Logs'),
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute<void>(
-                builder: (_) => const TerminalLogsPage(),
-              ),
+              MaterialPageRoute<void>(builder: (_) => const TerminalLogsPage()),
             ),
           ),
           if (active != null)
@@ -372,6 +575,11 @@ class _TerminalHubPageState extends ConsumerState<TerminalHubPage>
               tooltip: t('重新连接 / 重启', 'Reconnect / restart'),
               onPressed: () => unawaited(active.restart()),
             ),
+          PopupMenuButton<String>(
+            tooltip: t('更多', 'More'),
+            onSelected: (value) => unawaited(_onMenu(value, active)),
+            itemBuilder: (_) => _menuEntries(t, active),
+          ),
         ],
       ),
       body: active == null
