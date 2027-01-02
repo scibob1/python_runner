@@ -11,7 +11,7 @@ import 'pip_library_tab.dart';
 import 'pip_schemes_tab.dart';
 import 'pip_search_tab.dart';
 
-/// Debian 引擎的包管理页：库 / 搜索 / 安装 / 组合。
+/// 包管理页：库 / 搜索 / 安装 / 组合。两个运行引擎共用，只有 Debian 支持的操作按引擎隐藏。
 class DebianPipPage extends ConsumerStatefulWidget {
   const DebianPipPage({super.key});
 
@@ -75,6 +75,9 @@ class _DebianPipPageState extends ConsumerState<DebianPipPage>
     );
 
     final free = _free;
+    final debian = ref.watch(
+      packageControllerProvider.select((s) => s.supportsRequirementsInstall),
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -93,42 +96,54 @@ class _DebianPipPageState extends ConsumerState<DebianPipPage>
           ],
         ),
       ),
-      body: Column(
-        children: [
-          if (free != null && free < _lowSpace)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-              child: Text(
-                '可用空间只剩 ${formatBytes(free)}，装大包可能失败。',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
-          if (busy) const LinearProgressIndicator(minHeight: 2),
-          if (busy && _log.isNotEmpty)
-            InkWell(
-              onTap: () => _tabs.animateTo(2),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      // 底部导航栏盖在页面上，把它占的高度让出来。
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            if (free != null && free < _lowSpace)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
                 child: Text(
-                  _log.last,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                  '可用空间只剩 ${formatBytes(free)}，装大包可能失败。',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
+            if (!debian)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(12, 6, 12, 0),
+                child: Text(
+                  '内置引擎只能装纯 Python 包和 Chaquopy 提供的原生包。',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
+            if (busy) const LinearProgressIndicator(minHeight: 2),
+            if (busy && _log.isNotEmpty)
+              InkWell(
+                onTap: () => _tabs.animateTo(2),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+                  child: Text(
+                    _log.last,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                  ),
+                ),
+              ),
+            Expanded(
+              child: TabBarView(
+                controller: _tabs,
+                children: [
+                  const PipLibraryTab(),
+                  PipSearchTab(onInstalling: () => _tabs.animateTo(2)),
+                  PipInstallTab(log: _log, onClearLog: _clearLog),
+                  PipSchemesTab(onInstalling: () => _tabs.animateTo(2)),
+                ],
+              ),
             ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabs,
-              children: [
-                const PipLibraryTab(),
-                PipSearchTab(onInstalling: () => _tabs.animateTo(2)),
-                PipInstallTab(log: _log, onClearLog: _clearLog),
-                PipSchemesTab(onInstalling: () => _tabs.animateTo(2)),
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

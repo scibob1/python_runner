@@ -203,12 +203,12 @@ class _PackageManagerPageState extends ConsumerState<PackageManagerPage>
 
   @override
   Widget build(BuildContext context) {
-    final isDebian = ref.watch(
+    final useTabbedPage = ref.watch(
       packageControllerProvider.select(
-        (s) => s.activeBackendId == RuntimeManager.linuxLikeBackendId,
+        (s) => RuntimeManager.isKnownBackendId(s.activeBackendId),
       ),
     );
-    if (isDebian) return const DebianPipPage();
+    if (useTabbedPage) return const DebianPipPage();
 
     // 选择性监听：列表/加载/安装/日志分别 select，避免单条日志变化重建整页。
     final packages = ref.watch(

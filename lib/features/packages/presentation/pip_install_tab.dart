@@ -37,6 +37,10 @@ class _PipInstallTabState extends ConsumerState<PipInstallTab>
   final _version = TextEditingController();
   final _batch = TextEditingController();
   String _source = officialIndexUrl;
+
+  /// 用户自己的源；切到别的源后仍保留在下拉框里。
+  String? _custom;
+  static const _customKey = 'pip_custom_source';
   bool _testing = false;
 
   /// 上一次安装，换源重试时用。
@@ -72,8 +76,54 @@ class _PipInstallTabState extends ConsumerState<PipInstallTab>
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(pipIndexPrefKey)?.trim() ?? '';
     final source = saved.isEmpty ? officialIndexUrl : saved;
-    if (mounted && source != _source) setState(() => _source = source);
+    var custom = prefs.getString(_customKey);
+    if (!pipSources.any((s) => s.url == source) && source != custom) {
+      custom = source;
+      await prefs.setString(_customKey, source);
+    }
+    if (mounted && (source != _source || custom != _custom)) {
+      setState(() {
+        _source = source;
+        _custom = custom;
+      });
+    }
     return source;
+  }
+
+  Future<void> _editCustom() async {
+    final text = TextEditingController(text: _custom ?? '');
+    final url = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('自定义源'),
+        content: TextField(
+          controller: text,
+          autocorrect: false,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(hintText: 'https://…/simple'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, text.text.trim()),
+            child: const Text('使用'),
+          ),
+        ],
+      ),
+    );
+    if (url == null || !mounted) return;
+    if (!url.startsWith('https://')) {
+      _snack('源地址要以 https:// 开头');
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_customKey, url);
+    if (!mounted) return;
+    setState(() => _custom = url);
+    await _saveSource(url);
   }
 
   Future<void> _saveSource(String url) async {
@@ -104,7 +154,9 @@ class _PipInstallTabState extends ConsumerState<PipInstallTab>
     FocusScope.of(context).unfocus();
     var index = await _loadSource();
     if (!mounted) return;
-    if (isTorchFamily(name) && index != torchCpuIndexUrl) {
+    if (ref.read(packageControllerProvider).supportsRequirementsInstall &&
+        isTorchFamily(name) &&
+        index != torchCpuIndexUrl) {
       final useCpu = await ConfirmDialog.show(
         context,
         title: '用 CPU 版源装 $name？',
@@ -185,8 +237,15 @@ class _PipInstallTabState extends ConsumerState<PipInstallTab>
 
   Future<void> _testSources() async {
     setState(() => _testing = true);
+    await _loadSource();
+    final custom = _custom;
+    final sources = [
+      ...pipSources,
+      if (custom != null && !pipSources.any((s) => s.url == custom))
+        PipSource('自定义', custom),
+    ];
     final results = await Future.wait(
-      pipSources.map((source) async {
+      sources.map((source) async {
         try {
           return (source, await probeSource(source.url), '');
         } catch (e) {
@@ -251,12 +310,16 @@ class _PipInstallTabState extends ConsumerState<PipInstallTab>
         (log.last.contains('失败') || log.last.startsWith('Error:'));
     final failure = failed ? classifyPipFailure(log) : null;
     final retry = _last;
-    final knownSource = pipSources.any((s) => s.url == _source);
+    final debian = ref.watch(
+      packageControllerProvider.select((s) => s.supportsRequirementsInstall),
+    );
+    bool known(String url) => pipSources.any((s) => s.url == url);
+    final custom = known(_source) ? _custom : _source;
 
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        if (isNewerVersion('23.2', pipVersion))
+        if (debian && isNewerVersion('23.2', pipVersion))
           Card(
             child: ListTile(
               title: Text('pip $pipVersion 过旧'),
@@ -280,10 +343,13 @@ class _PipInstallTabState extends ConsumerState<PipInstallTab>
                       value: source.url,
                       child: Text(source.name),
                     ),
-                  if (!knownSource)
+                  if (custom != null && !known(custom))
                     DropdownMenuItem(
-                      value: _source,
-                      child: const Text('自定义（设置页填写）'),
+                      value: custom,
+                      child: Text(
+                        '自定义：${Uri.tryParse(custom)?.host ?? custom}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                 ],
                 onTap: _loadSource,
@@ -297,6 +363,11 @@ class _PipInstallTabState extends ConsumerState<PipInstallTab>
             TextButton(
               onPressed: _testing ? null : _testSources,
               child: Text(_testing ? '测速中' : '测速'),
+            ),
+            IconButton(
+              tooltip: '自定义源',
+              icon: const Icon(Icons.edit_outlined, size: 20),
+              onPressed: busy ? null : _editCustom,
             ),
           ],
         ),

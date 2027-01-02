@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../models/package_info.dart';
 import '../../../widgets/confirm_dialog.dart';
 import '../application/package_controller.dart';
+import '../data/pip_index.dart';
 import '../data/pip_search.dart';
 import '../data/pip_sources.dart';
 import '../data/pip_versions.dart';
@@ -127,8 +128,8 @@ class _PipSearchTabState extends ConsumerState<PipSearchTab>
     PypiProject? project;
     var status = '';
     try {
-      project = await fetchPypiProject(name);
-      if (project == null) status = 'PyPI 上没有名为 $name 的包';
+      project = await fetchProject(await _source(), name);
+      if (project == null) status = '当前源里没有名为 $name 的包';
     } catch (e) {
       status = '查询失败：${e is HttpException ? e.message : e.runtimeType}';
     }
@@ -146,7 +147,9 @@ class _PipSearchTabState extends ConsumerState<PipSearchTab>
     final version = _version;
     var index = await _source();
     if (!mounted) return;
-    if (isTorchFamily(project.name) && index != torchCpuIndexUrl) {
+    if (ref.read(packageControllerProvider).supportsRequirementsInstall &&
+        isTorchFamily(project.name) &&
+        index != torchCpuIndexUrl) {
       final useCpu = await ConfirmDialog.show(
         context,
         title: '用 CPU 版源装 ${project.name}？',
@@ -237,6 +240,10 @@ class _PipSearchTabState extends ConsumerState<PipSearchTab>
     final outdated = installed != null &&
         !isFromOtherIndex(installed.version) &&
         isNewerVersion(project.latest, installed.version);
+    // 内置引擎不能覆盖安装已有的包。
+    final locked = installed != null &&
+        installed.isUserPackage &&
+        !ref.read(packageControllerProvider).supportsRequirementsInstall;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -269,11 +276,15 @@ class _PipSearchTabState extends ConsumerState<PipSearchTab>
               onChanged: (value) => setState(() => _version = value),
             ),
             FilledButton(
-              onPressed: busy ? null : () => _install(project, installed),
+              onPressed: busy || locked
+                  ? null
+                  : () => _install(project, installed),
               child: Text(
-                installed != null && installed.isUserPackage
-                    ? '换成所选版本'
-                    : '安装',
+                locked
+                    ? '已安装，换版本请先卸载'
+                    : installed != null && installed.isUserPackage
+                        ? '换成所选版本'
+                        : '安装',
               ),
             ),
           ],

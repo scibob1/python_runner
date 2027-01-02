@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../models/package_info.dart';
+import '../../../runtime/runtime_manager.dart';
 import '../../../runtime/runtime_package.dart';
 import '../../../services/app_logger.dart';
 import 'package_repository.dart';
@@ -353,6 +354,11 @@ class PackageController extends Notifier<PackageState> {
 
   Future<void> _installRequirements(RequirementsInstallRequest request) async {
     if (!state.supportsRequirementsInstall) {
+      final content = request.content;
+      if (state.activeBackendId == RuntimeManager.chaquopyBackendId &&
+          content != null) {
+        return _installOneByOne(content, request.indexUrl);
+      }
       _appendInstallLog('requirements.txt 仅支持 Debian');
       return;
     }
@@ -377,6 +383,25 @@ class PackageController extends Notifier<PackageState> {
       );
     } catch (e) {
       _failInstall('Error: $e');
+    }
+  }
+
+  /// 内置引擎没有整份 requirements 安装，逐个装；只认“名称”和“名称==版本”。
+  Future<void> _installOneByOne(String content, String? indexUrl) async {
+    for (final raw in content.split('\n')) {
+      final line = raw.split('#').first.trim();
+      if (line.isEmpty || line.startsWith('-')) continue;
+      final parts = line.split('==');
+      await install(
+        parts.first.trim(),
+        version: parts.length == 2 ? parts[1].trim() : null,
+        indexUrl: indexUrl,
+      );
+      final log = state.installLog;
+      if (log.isNotEmpty &&
+          (log.last.contains('失败') || log.last.startsWith('Error:'))) {
+        return;
+      }
     }
   }
 

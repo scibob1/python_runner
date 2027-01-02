@@ -12,6 +12,8 @@ import '../../../ui/app_toolbars.dart';
 import '../../../widgets/confirm_dialog.dart';
 import '../../ssh/application/warm_prefs.dart';
 import '../application/package_controller.dart';
+import '../data/pip_index.dart';
+import '../data/pip_sources.dart';
 import '../data/pip_versions.dart';
 import '../data/warm_modules.dart';
 
@@ -71,7 +73,7 @@ class _PipLibraryTabState extends ConsumerState<PipLibraryTab>
 
   bool _checkable(PackageInfo pkg) =>
       pkg.isUserPackage &&
-      pkg.location == '应用目录' &&
+      (pkg.location.isEmpty || pkg.location == '应用目录') &&
       !isFromOtherIndex(pkg.version);
 
   Future<void> _checkUpdates(List<PackageInfo> packages) async {
@@ -81,6 +83,9 @@ class _PipLibraryTabState extends ConsumerState<PipLibraryTab>
       _checkStatus = '检测中 0/${targets.length}';
     });
     final python = await _guestPython();
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(pipIndexPrefKey)?.trim() ?? '';
+    final source = saved.isEmpty ? officialIndexUrl : saved;
     final found = <String, PypiLatest>{};
     var done = 0;
     var failed = 0;
@@ -88,7 +93,7 @@ class _PipLibraryTabState extends ConsumerState<PipLibraryTab>
       await Future.wait(
         targets.skip(start).take(4).map((pkg) async {
           try {
-            final latest = await fetchPypiLatest(pkg.name);
+            final latest = await fetchLatest(source, pkg.name, python);
             if (latest != null) found[pkg.name] = latest;
           } catch (_) {
             failed++;
@@ -164,6 +169,11 @@ class _PipLibraryTabState extends ConsumerState<PipLibraryTab>
 
   /// 点一个包：复制名称，或加入、移出预热。
   Future<void> _actions(PackageInfo pkg) async {
+    // 预热只有 Debian 有。
+    if (!ref.read(packageControllerProvider).supportsRequirementsInstall) {
+      _copy(pkg.name, '已复制 ${pkg.name}');
+      return;
+    }
     var supportDir = '';
     var modules = const <String>[];
     WarmSettings? warm;
@@ -243,6 +253,10 @@ class _PipLibraryTabState extends ConsumerState<PipLibraryTab>
       packageControllerProvider.select((s) => s.isInstalling),
     );
 
+    final debian = ref.watch(
+      packageControllerProvider.select((s) => s.supportsRequirementsInstall),
+    );
+
     bool matches(PackageInfo p) =>
         _query.isEmpty || p.name.toLowerCase().contains(_query);
     final mine = packages.where((p) => p.isUserPackage).toList();
@@ -252,8 +266,9 @@ class _PipLibraryTabState extends ConsumerState<PipLibraryTab>
         .toList();
 
     final rows = <Widget Function()>[
-      () => _header('应用目录（${mineShown.length}）'),
-      for (final pkg in mineShown.take(_shown)) () => _tile(pkg, busy),
+      () => _header('${debian ? '应用目录' : '已安装'}（${mineShown.length}）'),
+      for (final pkg in mineShown.take(_shown))
+        () => _tile(pkg, busy, debian),
       if (mineShown.length > _shown)
         () => TextButton(
               onPressed: () => setState(() => _shown += _pageSize),
@@ -261,14 +276,16 @@ class _PipLibraryTabState extends ConsumerState<PipLibraryTab>
             ),
       () => ListTile(
             dense: true,
-            title: Text('系统和终端的包（${others.length}，只读）'),
+            title: Text(
+              '${debian ? '系统和终端的包' : '内置包'}（${others.length}，只读）',
+            ),
             trailing: Icon(
               _showOthers ? Icons.expand_less : Icons.expand_more,
             ),
             onTap: () => setState(() => _showOthers = !_showOthers),
           ),
       if (_showOthers)
-        for (final pkg in others) () => _tile(pkg, busy),
+        for (final pkg in others) () => _tile(pkg, busy, debian),
     ];
 
     return Column(
@@ -299,7 +316,9 @@ class _PipLibraryTabState extends ConsumerState<PipLibraryTab>
                   : () =>
                       ref.read(packageControllerProvider.notifier).refresh(),
             ),
-            TextButton.icon(
+            // 内置引擎没有覆盖升级，检测了也更新不了。
+            if (debian)
+              TextButton.icon(
               icon: const Icon(Icons.system_update_alt, size: 18),
               label: const Text('检测更新'),
               onPressed: _checking || busy || mine.isEmpty
@@ -347,7 +366,7 @@ class _PipLibraryTabState extends ConsumerState<PipLibraryTab>
         child: Text(text, style: const TextStyle(fontWeight: FontWeight.w600)),
       );
 
-  Widget _tile(PackageInfo pkg, bool busy) {
+  Widget _tile(PackageInfo pkg, bool busy, bool debian) {
     final latest = _latest[pkg.name];
     final update = latest != null &&
             _checkable(pkg) &&
@@ -382,13 +401,13 @@ class _PipLibraryTabState extends ConsumerState<PipLibraryTab>
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (pkg.hasBrokenIntegrity)
+                if (debian && pkg.hasBrokenIntegrity)
                   IconButton(
                     tooltip: '修复',
                     icon: const Icon(Icons.build_outlined, size: 20),
                     onPressed: busy ? null : () => _repair(pkg),
                   ),
-                if (target != null)
+                if (debian && target != null)
                   IconButton(
                     tooltip: '更新',
                     icon: const Icon(Icons.upgrade, size: 20),
