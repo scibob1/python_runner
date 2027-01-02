@@ -52,6 +52,9 @@ class PackageController extends Notifier<PackageState> {
   StreamSubscription<PackageInstallProgress>? _installProgressSub;
   Future<void>? _inFlightLoad;
 
+  /// 当前这次重装是换版本：原生侧仍按“修复”上报，日志里改叫“更新”。
+  bool _updating = false;
+
   /// 安装日志自动清空延迟，与迁移前 legacy ChangeNotifier 一致。
   static const installLogClearDelay = Duration(seconds: 5);
 
@@ -141,7 +144,8 @@ class PackageController extends Notifier<PackageState> {
 
   void _onInstallProgress(PackageInstallProgress data) {
     final status = data.status;
-    final message = data.message;
+    final message =
+        _updating ? data.message.replaceAll('修复', '更新') : data.message;
     if (message.isNotEmpty) {
       final log = [...state.installLog, message];
       if (log.length > maxInstallLogLines) {
@@ -290,10 +294,23 @@ class PackageController extends Notifier<PackageState> {
       return;
     }
     final fixedVersion = version?.trim();
+    String? installed;
+    for (final package in state.packages) {
+      if (package.name == name) installed = package.version;
+    }
+    // 指定了另一个版本才算换版本；升级 pip 时不带版本号。
+    final wanted = fixedVersion?.toLowerCase() ?? '';
+    _updating = wanted.isEmpty
+        ? name == 'pip'
+        : wanted != 'unknown' &&
+            installed != null &&
+            installed != 'unknown' &&
+            installed != fixedVersion;
+    final action = _updating ? '更新' : '修复';
     _setState(state.copyWith(
       isInstalling: true,
       installLog: [
-        'Repairing $name'
+        '${_updating ? "Updating" : "Repairing"} $name'
             '${fixedVersion == null || fixedVersion.isEmpty ? "" : "==$fixedVersion"}...',
       ],
     ));
@@ -312,12 +329,14 @@ class PackageController extends Notifier<PackageState> {
       );
       await _handleInstallResult(
         result,
-        successMessage: '修复成功: $name',
-        failureMessage: '修复失败: $name',
+        successMessage: '$action成功: $name',
+        failureMessage: '$action失败: $name',
         forceRefresh: true,
       );
     } catch (e) {
       _failInstall('Error: $e');
+    } finally {
+      _updating = false;
     }
   }
 
